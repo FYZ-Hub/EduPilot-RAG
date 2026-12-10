@@ -142,10 +142,12 @@ def _one_result(evidence):
 def _plan_results(evidence):
     """取两个不同版本、且各自给出「毕业总学分」的培养方案 chunk，用于跨版本冲突。
 
-    检索顺序由 Fake Reranker 决定，会随候选文本变化；因此这里按**内容**挑选
-    （必须含「毕业总学分」），并跨多个查询收集，避免依赖具体名次。
+    检索顺序由 Fake Reranker 决定，会随候选文本变化；因此这里按**内容**挑选。
+    切片规则会把小节标题并入正文，同一文档里可能同时出现「三、学分要求」片段
+    （含 ``毕业总学分：<数值>`` 键值对）与「五、毕业要求」片段（只有正文提及
+    ``毕业总学分`` 字样、没有取值）；冲突检测只认键值对，所以优先选强证据，
+    不够两个版本时再退回泛提及片段。
     """
-    found: dict[str, object] = {}
     queries = (
         "毕业总学分",
         "总学分 160",
@@ -153,15 +155,21 @@ def _plan_results(evidence):
         "专业必修 学分 培养方案",
         "培养方案 毕业总学分 专业必修",
     )
+    strong: dict[str, object] = {}
+    weak: dict[str, object] = {}
     for query in queries:
         for item in evidence(query, top_k=6):
             if "培养方案" not in (item.chunk.file_name or ""):
                 continue
-            if "毕业总学分" not in item.chunk.text:
-                continue
-            found.setdefault(item.chunk.document_version or "", item)
-        if len(found) >= 2:
+            text = item.chunk.text
+            version = item.chunk.document_version or ""
+            if "毕业总学分：" in text or "毕业总学分:" in text:
+                strong.setdefault(version, item)
+            elif "毕业总学分" in text:
+                weak.setdefault(version, item)
+        if len(strong) >= 2:
             break
+    found = strong if len(strong) >= 2 else {**weak, **strong}
     ordered = [found[key] for key in sorted(found)]
     assert len(ordered) >= 2, f"未检索到两个版本的培养方案：{sorted(found)}"
     return ordered[:2]

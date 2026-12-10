@@ -15,12 +15,13 @@
  */
 
 import type {
+  ChatAnswerSource,
   ChatCitation,
   ChatDone,
   ChatOutcome,
   ChatStreamErrorPayload,
 } from '@/api/chat'
-import { CHAT_OUTCOMES } from '@/api/chat'
+import { CHAT_ANSWER_SOURCES, CHAT_OUTCOMES } from '@/api/chat'
 
 /** 前端协议错误码；它**不是**服务端业务错误码，也不携带 request_id。 */
 export const CHAT_STREAM_PROTOCOL_ERROR = 'CHAT_STREAM_PROTOCOL_ERROR'
@@ -127,12 +128,28 @@ function toDone(payload: Record<string, unknown>): ChatDone {
   if (count === null || !Number.isInteger(count) || count < 0) {
     throw new ChatStreamProtocolError('invalid_payload')
   }
-  return {
+  const rawSource = payload.answer_source
+  let answerSource: ChatAnswerSource | null = null
+  if (rawSource !== null && rawSource !== undefined) {
+    if (
+      typeof rawSource !== 'string' ||
+      !(CHAT_ANSWER_SOURCES as readonly string[]).includes(rawSource)
+    ) {
+      throw new ChatStreamProtocolError('invalid_payload')
+    }
+    answerSource = rawSource as ChatAnswerSource
+  }
+  const done: ChatDone = {
     request_id: requireString(payload, 'request_id'),
     outcome: rawOutcome as ChatOutcome,
     reason_code: optionalString(payload, 'reason_code'),
     citation_count: count,
   }
+  // 只有服务端显式声明来源时才带该字段：RAG 回答省略它，调用方按 `rag` 处理。
+  if (answerSource !== null) {
+    done.answer_source = answerSource
+  }
+  return done
 }
 
 function toErrorPayload(payload: Record<string, unknown>): ChatStreamErrorPayload {

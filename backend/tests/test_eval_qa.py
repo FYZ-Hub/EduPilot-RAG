@@ -1541,6 +1541,43 @@ def test_report_statements_never_claim_pass_when_gate_not_passed() -> None:
     assert any("未达标" in statement for statement in report["status"]["statements"])
 
 
+def test_planning_correctness_counts_observed_pass_not_formal_pass() -> None:
+    """确定性分组 formal_pass 恒为 None，指标必须按 observed_pass 计算，不能算作未执行。"""
+    results = [
+        replace(_result(f"p{index}", GROUP_PLANNING, index < 4), formal_pass=None)
+        for index in range(6)
+    ]
+    assert all(item.formal_pass is None for item in results)
+
+    metrics = aggregate_qa(results)
+
+    assert abs(metrics["planning"]["planning_correctness"] - 4 / 6) < 1e-9
+
+
+def test_report_states_planning_cases_executed_even_when_formal_pass_is_null() -> None:
+    """报告必须说明确定性用例已实际执行，formal_pass=null 只是契约取值。"""
+    gate = build_qa_gate(
+        resolve_qa_profile(_semantic_eligibility(), readiness=_ready_readiness()),
+        _gate_metrics(planning=0.0, citation_support=0.5, refusal=1.0, injection=1.0),
+    )
+    results = [
+        replace(_result(f"p{index}", GROUP_PLANNING, False), formal_pass=None, note="缺少集合")
+        for index in range(6)
+    ]
+    report = _report(_semantic_eligibility(), gate, results, _gate_metrics(planning=0.0))
+
+    planning_statement = next(
+        statement
+        for statement in report["status"]["statements"]
+        if statement.startswith("deterministic 子门禁")
+    )
+    assert "未通过" in planning_statement
+    assert "实际执行 6 例" in planning_statement
+    assert "observed_pass=true 0 例" in planning_statement
+    assert "formal_pass=null" in planning_statement
+    assert "不代表未执行" in planning_statement
+
+
 def test_safety_summary_three_states() -> None:
     """done / error / incomplete 三态必须互斥且覆盖全部用例。"""
     results = [

@@ -1181,3 +1181,85 @@ describe('chat store filters', () => {
     })
   })
 })
+
+describe('chat store deterministic planning request', () => {
+  const planningDone = {
+    request_id: 'req-plan',
+    outcome: 'answered',
+    reason_code: null,
+    citation_count: 0,
+    answer_source: 'planning',
+  }
+
+  beforeEach(() => {
+    mocks.streamChat.mockReset()
+    mocks.fetchRetrievalOptions.mockReset()
+  })
+
+  it('sends mode=planning with both explicit ids and a non-empty message', async () => {
+    mocks.streamChat.mockResolvedValue(streamOf([frame('done', planningDone)]))
+    const store = mountStore()
+
+    await store.sendPlanning('rs-1', 'rule-1')
+
+    const body = mocks.streamChat.mock.calls[0][0] as {
+      mode?: string
+      academic?: unknown
+      messages: Array<{ role: string; content: string }>
+    }
+    expect(body.mode).toBe('planning')
+    expect(body.academic).toEqual({ record_set_id: 'rs-1', rule_set_id: 'rule-1' })
+    // 仍然遵守「messages 非空」的既有契约，不使用空消息特例
+    expect(body.messages).toHaveLength(1)
+    expect(body.messages[0].role).toBe('user')
+    expect(body.messages[0].content.trim().length).toBeGreaterThan(0)
+    expect(store.messages).toHaveLength(2)
+    expect(store.messages[1].answerSource).toBe('planning')
+    // 规划回答记住本次计算的两个 ID，供「前往完整学业规划」携带同一选择
+    expect(store.messages[1].planningSelection).toEqual({
+      record_set_id: 'rs-1',
+      rule_set_id: 'rule-1',
+    })
+    expect(store.answerSource).toBe('planning')
+  })
+
+  it('is a safe no-op without both ids and keeps the RAG path free of planning fields', async () => {
+    mocks.streamChat.mockResolvedValue(streamOf([frame('done', donePayload)]))
+    const store = mountStore()
+
+    await store.sendPlanning('rs-1', '')
+    expect(mocks.streamChat).not.toHaveBeenCalled()
+
+    store.question = '问题'
+    await store.send()
+    const body = mocks.streamChat.mock.calls[0][0] as { mode?: string; academic?: unknown }
+    expect(body.mode).toBeUndefined()
+    expect(body.academic).toBeUndefined()
+  })
+
+  it('retries a failed planning turn with the same mode and ids, never as plain RAG', async () => {
+    mocks.streamChat.mockResolvedValueOnce(
+      streamOf([
+        frame('error', {
+          code: 'INTERNAL_ERROR',
+          message: '规划计算失败',
+          retryable: true,
+          request_id: 'req-plan-fail',
+        }),
+      ]),
+    )
+    mocks.streamChat.mockResolvedValueOnce(streamOf([frame('done', planningDone)]))
+    const store = mountStore()
+
+    await store.sendPlanning('rs-1', 'rule-1')
+    expect(store.canRetry).toBe(true)
+
+    await store.retry()
+
+    expect(mocks.streamChat).toHaveBeenCalledTimes(2)
+    const retried = mocks.streamChat.mock.calls[1][0] as { mode?: string; academic?: unknown }
+    expect(retried.mode).toBe('planning')
+    expect(retried.academic).toEqual({ record_set_id: 'rs-1', rule_set_id: 'rule-1' })
+    expect(store.messages.at(-1)?.answerSource).toBe('planning')
+  })
+})

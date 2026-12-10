@@ -293,17 +293,21 @@ font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-s
 
 主对话区最大内容宽度 820px；证据面板桌面端宽 360px。没有选中引用时显示“点击回答中的引用查看原文”，而不是虚构来源。
 
+筛选栏下方默认收起的「确定性学业规划」入口：未展开时只有一个「选择课程记录与培养方案」按钮；展开后显示课程记录集、培养方案两个选择器与「计算学分缺口」按钮，并给出「前往完整学业规划」链接。进入页面时不请求 `/api/academic/options`，只在首次展开时请求。
+
 ### 6.3 空状态与建议问题
 
 - 无 `retrievable=true` 文档：禁用输入框，引导前往知识库加载或上传资料。
 - 即使存在文档，也只有至少一项 `retrievable=true` 且 `GET /api/health` 返回 `capabilities.chat=ready` 才能发送；`unconfigured` 显示模型配置提示，`unavailable` 显示错误和“重新检测”，都不得尝试建立 SSE。
 - 有可检索文档但无消息：显示 3 个基于功能类别的建议模板，例如“查询某门课程的学分要求”，不能写死不存在的具体课程事实。
 - 筛选项为 `major`、`grade_year`、`semester`、`doc_category`；选项来自 `GET /api/retrieval/options`，默认折叠在“检索范围”栏，激活后显示可移除标签。前端将 `grade_year` 建模为 `number | null` 并原样提交整数，其他三项为 `string | null`；接口返回空数组时隐藏对应选择器，不硬编码选项。
+- 学业规划入口的按钮门控与问答相互独立：「计算学分缺口」只在 `capabilities.planning=ready`、课程记录集与培养方案都**由用户显式选择**、且没有正在进行的问答或计算时可用。即使 `capabilities.chat` 不可用或 `retrievable=0`，已选的规划仍然可以计算；反之未点按钮时永远走 RAG 路径，不得根据问题文本自动猜测规划意图。`planning` 为 `unconfigured/unavailable` 时显示原因与「前往学业规划」重试入口，不建立 SSE。
 
 ### 6.4 消息样式
 
 - 用户消息右对齐，使用主色浅背景，最大宽度 72%。
-- 助手消息左对齐，白色卡片，最大宽度 86%，顶部标记“基于知识库”。
+- 助手消息左对齐，白色卡片，最大宽度 86%，顶部标记来源：知识库检索回答标“基于知识库”，规则引擎计算回答标“规则引擎计算”（取自 `done.answer_source`，默认视为 `rag`）。
+- 规划回答末尾给出「该答案由规则引擎计算，前往完整学业规划查看全部证据」入口，跳转 `/planning` 时必须在 query 中携带本次计算使用的 `record_set_id` 与 `rule_set_id`，学业规划页据此恢复同一选择，不得跳转到需要重新选择的状态。
 - `[1]`、`[2]` 引用渲染为证据色按钮，键盘可聚焦；点击后选中右侧证据卡。
 - Markdown 渲染禁止原始 HTML，链接默认不自动打开；外部链接必须再次确认。
 - 流式输出使用细小光标，不使用大面积闪烁 skeleton。
@@ -314,7 +318,7 @@ font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-s
 
 - `token`：追加文本，不根据模型文本自行生成引用。
 - `citation`：按 `citation_index` 建立引用卡；正文引用尚未到达时保留占位映射。
-- `done`：停止流式状态，显示复制回答和检索详情入口。
+- `done`：停止流式状态，显示复制回答和检索详情入口；`answer_source=planning` 时消息徽标改为“规则引擎计算”并显示前往学业规划页的入口。
 - `error`：保留已收到的部分内容，标记“回答中断”，显示重试按钮。
 
 因为接口为 POST，前端使用 `fetch + ReadableStream + TextDecoder + SSE parser`，不能使用只支持 GET 的原生 `EventSource`。网络 chunk 不能被当作完整 SSE 事件或完整 UTF-8 字符；无 `done/error` 就 EOF 时标记为“连接中断”，不得当作成功，也不得自动重复提交问题。
@@ -325,7 +329,7 @@ font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-s
 
 ### 6.6 证据面板
 
-证据卡必须展示：引用编号、文件名、页码或工作表、章节、行范围和 quote。缺失字段不显示空标签。点击“查看原文”调用 `/api/sources/{chunk_id}` 并打开来源抽屉，定位到对应页、章节或行。
+证据卡必须展示：引用编号、文件名、页码或工作表、章节、行范围和 quote。缺失字段不显示空标签。点击“查看原文”调用 `/api/sources/{chunk_id}` 并打开来源抽屉，定位到对应页、章节或行。规划答案的证据卡与检索问答一致，同样可以打开来源抽屉（`/api/sources/{chunk_id}` 已支持学业证据）。
 
 无证据拒答使用中性提示卡：“当前知识库没有足够依据”，提供“调整检索范围”和“前往知识库”操作，不使用危险红色。
 

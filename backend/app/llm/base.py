@@ -26,7 +26,10 @@ API_LLM_REVISION = "api"
 LLM_IMPLEMENTATION_VERSION = "1.1.0"
 # v6：收紧模型生成阶段的回答/拒答契约——outcome↔reason_code 严格绑定、覆盖规则、
 #     引用克制；服务端确定性早退 reason 不再出现在模型规则或示例中。
-PROMPT_VERSION = "grounded-answer-v6"
+# v8：静态课表规则——同一课程/学期/教学安排内完整表达星期、节次、周次与同一行给出的
+#     地点，缺失字段不得猜测或跨课程/学期/教学班/版本拼接；多条安排保留区分；冲突
+#     指令优先。规则为静态文本，不复制用户问题，不恢复子项清单。
+PROMPT_VERSION = "grounded-answer-v8"
 REWRITE_PROMPT_VERSION = "query-rewrite-v1"
 # 响应结构版本（v2）：outcome 与 reason_code 严格绑定——answered→null、
 # refused→insufficient_evidence、conflict→version_conflict；四种服务端确定性早退

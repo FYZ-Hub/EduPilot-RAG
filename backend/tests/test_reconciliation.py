@@ -97,8 +97,9 @@ def test_three_way_sets_match_for_every_document(ingest_demo, worker, context) -
         assert state.expected_chunk_count == len(chunk_ids)
         total += len(chunk_ids)
 
-    # 91 个稳定 chunk（阶段 3 基线）在阶段 4 后保持不变
-    assert total == 91
+    # 79 个稳定 chunk（阶段 3 基线 91 − 12 个纯小节标题片段；切片规则已把
+    # 小节标题并入正文，见 app/documents/chunker.py 与 PRODUCT_SPEC 7.2）
+    assert total == 79
 
 
 def session_state(context, doc_id: str) -> DocumentPipelineState:

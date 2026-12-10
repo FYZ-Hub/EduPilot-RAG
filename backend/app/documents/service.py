@@ -21,6 +21,11 @@ from app.core.errors import (
     ApiError,
 )
 from app.documents.metadata import derive_document_metadata
+from app.documents.identity import (
+    RECORD_DOC_CATEGORY,
+    safe_record_label,
+    with_record_identity,
+)
 from app.documents.chunking import ChunkDraft, compute_chunk_id, document_checksum
 from app.embedding.base import EmbeddingDescriptor
 from app.models import (
@@ -219,6 +224,15 @@ def build_chunk_records(
         file_sha256=document.sha256,
     )
 
+    # 课程记录切片带上**已脱敏**的记录归属标签，避免同构多记录之间张冠李戴；
+    # 标签只来自标题/文件名中的化名（见 ``app.documents.identity``）：本前缀不会引入
+    # 真实姓名，正文内容本身不做改动（正文是否含姓名取决于用户上传的原始文件）。
+    record_label = (
+        safe_record_label(title or document.file_name)
+        if document.doc_category == RECORD_DOC_CATEGORY
+        else None
+    )
+
     records: list[dict] = []
     for draft in drafts:
         locator = dict(draft.locator)
@@ -233,7 +247,7 @@ def build_chunk_records(
                 ),
                 "doc_id": document.id,
                 "chunk_index": draft.chunk_index,
-                "text": draft.text,
+                "text": with_record_identity(draft.text, record_label),
                 "locator": locator,
                 "citation": citation,
                 "parser_version": parser_version,

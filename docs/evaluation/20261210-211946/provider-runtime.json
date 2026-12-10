@@ -1,0 +1,1 @@
+{"providers": [{"prompt_version": "grounded-answer-v8", "provider": "llm"}, {"prompt_version": "grounded-answer-v8", "provider": "judge"}], "schema": "eval-provider-runtime/1"}

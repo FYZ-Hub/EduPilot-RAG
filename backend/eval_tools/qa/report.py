@@ -249,12 +249,22 @@ def build_qa_report(
         )
         disclaimer = "本报告不得被解读为「阶段 9B 通过」；观测诊断值不是质量结论。"
 
+    planning_cases = [item for item in results if item.group == GROUP_PLANNING]
+    if planning_cases:
+        planning_statement = (
+            "deterministic 子门禁：planning_correctness "
+            f"{'通过' if gate['deterministic']['passed'] else '未通过'}"
+            f"（实际执行 {len(planning_cases)} 例，observed_pass=true "
+            f"{sum(1 for item in planning_cases if item.observed_pass)} 例）；"
+            "formal_pass=null 是确定性分组的契约取值，不代表未执行。"
+        )
+    else:
+        planning_statement = (
+            "deterministic 子门禁：planning_correctness 未通过；本轮未执行确定性规划用例。"
+        )
+
     statements = [
-        (
-            "deterministic 子门禁：planning_correctness 通过"
-            if gate["deterministic"]["passed"]
-            else "deterministic 子门禁：planning_correctness 未通过"
-        ),
+        planning_statement,
         semantic_statement,
         disclaimer,
     ]

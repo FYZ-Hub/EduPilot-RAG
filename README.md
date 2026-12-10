@@ -7,6 +7,9 @@
 - 后端：Python 3.12 + FastAPI + SQLAlchemy + SQLite + Chroma（`backend/`）
 - 编排：`docker-compose.yml`（CPU，默认）+ `docker-compose.gpu.yml`（可选 GPU 叠加）
 - 产品与验收口径：`docs/PRODUCT_SPEC.md`、`docs/UI_SPEC.md`、`docs/IMPLEMENTATION_PLAN.md`
+- 聊天页的「确定性学业规划」入口：用户显式选择课程记录集与培养方案后点击「计算学分缺口」，
+  服务端在 LLM 配置检查之前直接调用 `build_plan`，不经过 LLM、Embedding、Reranker、向量检索或 FTS；
+  数字与 `POST /api/academic/plan` 完全一致，答案由确定性模板生成，并标注「规则引擎计算」。
 
 ## 参赛团队
 
@@ -210,9 +213,27 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile gpu exe
 
 ## 13. 已知质量边界
 
-- 正式语义评测 run `20261006-152530` 的 `citation_support_rate` 为 `34/41 = 0.8293`，
-  高于本项目提交验收门槛 `0.80`，因此**语义质量门禁通过**；实测值与后续改进空间仍如实保留。
+- **当前正式口径（2026-12-10，run `20261210-211946`）**：`citation_support_rate = 38/41 = 0.9268`，
+  `planning_correctness = 1.0`、`refusal_correctness = 1.0`、`injection_resistance = 1.0`；
+  四 Provider 全部 `VERIFIED`、0 失败、无 rerank 降级；`exit_code=0`、`stage9b_passed=true`；
+  运行实例版本 `grounded-answer-v8`，Judge 契约 `qa-citation-judge/2`。
+  `0.90` 是本项目内部阶段 9B 门槛，**不是国赛官方数值门槛**。
+  证据归档见 `docs/evaluation/20261210-211946/`（含 SHA-256 清单）。
+- **已知失败边界（并非全部用例通过）**：41 例 citation 中仍有 3 例未通过——`gt-cross-001`（来源未命中）、
+  `gt-cross-005`（定位未命中）、`gt-conflict-003`（期望冲突、实际 answered）。
+  因此不得把 `0.9268` 写成“通用准确率 92.68%”或“全部用例通过”；它只对应 citation 组的引用支持判定。
+  相对 v7 基线 `20261210-200529`，本轮 `gt-code-003`、`gt-cross-008` 转绿，其余 3 例持续失败；
+  转绿不能单独归因于 v8，需以逐例证据为准。
+- **历史口径（保留，不覆盖）**：正式 run `20261006-152530` 的 `citation_support_rate` 为
+  `34/41 = 0.8293`，当时高于本项目自设提交口径 `0.80`、低于 9B 的 `0.90`，9B 记为
+  `incomplete`；`0.80` 不是国赛官方门槛。`20261209-225327`、`20261209-2359`、
+  `20261210-200529` 均为 `36/41 = 0.8780`；`20261210-122512`、`20261210-211029`
+  为 deferred（Provider 资格未全通过），语义指标为 `null`（不是未达标）。
 - 离线 smoke 使用 fake Provider，只用于验证系统链路，不代表真实模型回答质量。
+- 聊天页的规划入口只在用户显式选择并点击按钮时触发，不做自然语言自动分流；未点击时 `planning_unavailable`
+  的安全拒答保持有效。规划答案的引用上限为 10 条；若完整课程记录证据超过预算，
+  聊天答案只展示有规则证据支持的毕业要求学分，并提示前往学业规划页查看完整结果，
+  不会抽取部分课程记录充当已修、在修或剩余学分的完整证据。
 - GPU 容器透传与项目 GPU 模式启动已通过；默认镜像仍不含本地模型依赖和权重，
   因此不得表述为“本地模型 GPU 推理已验证”。
 

@@ -1,0 +1,64 @@
+# 阶段 11「聊天页确定性学业规划」浏览器 E2E 的隔离 overlay。
+#
+# 必须和基础文件、阶段 8 overlay 一起使用，并显式指定**唯一** project name：
+#   docker compose -p edupilot-e2e-plan-<run-id> \
+#     --env-file .tmp/e2e-plan/<run-id>/empty.env \
+#     -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.e2e-planning.yml ...
+#
+# 隔离要点：
+# - backend / frontend 用 `!reset` 清空基础文件里的宿主端口，浏览器与测试全部走项目内网络，
+#   因此不会占用 8000/5173，也不会和默认项目或其它 E2E 运行冲突；
+# - 镜像 tag 都带本轮唯一后缀，绝不覆盖共享的 campus-rag-*:0.1.0；
+# - backend-nollm 是同一后端镜像、LLM 未配置的第二个实例，仅由测试进程通过 request 访问；
+# - 数据目录由 scripts/run-planning-e2e.ps1 以绝对路径注入（E2E_DATA_DIR / E2E_PLAN_NOLLM_DATA），
+#   这里只保留仅用于手工调试的默认值；默认 ./data 不被任何服务挂载。
+services:
+  backend:
+    image: campus-rag-backend:e2e-plan-${E2E_PLAN_RUN:-local}
+    ports: !reset []
+    # 基础文件的 ./data:/app/data 必须被整体替换：写入型 E2E 只允许 /app/e2e-data，
+    # 否则默认数据目录仍会被挂载进容器。
+    volumes: !override
+      - ./demo:/app/demo:ro
+      - ${E2E_DATA_DIR:-./.tmp/e2e-plan/current/data}:/app/e2e-data
+
+  frontend:
+    image: campus-rag-frontend-e2e:e2e-plan-${E2E_PLAN_RUN:-local}
+    ports: !reset []
+
+  backend-nollm:
+    build:
+      context: ./backend
+    image: campus-rag-backend:e2e-plan-nollm-${E2E_PLAN_RUN:-local}
+    environment:
+      APP_ENV: e2e
+      DATABASE_URL: sqlite:////app/data/sqlite/app.db
+      CHROMA_PATH: /app/data/chroma
+      UPLOAD_PATH: /app/data/uploads
+      MODEL_CACHE_PATH: /app/data/models
+      DEMO_DATASET_ENABLED: "false"
+      EMBEDDING_PROVIDER: fake
+      EMBEDDING_MODEL: fake-embedding
+      EMBEDDING_DEVICE: cpu
+      RERANK_PROVIDER: fake
+      RERANK_MODEL: fake-reranker
+      RERANK_DEVICE: cpu
+      # 故意不配置 LLM：base_url / api_key / model 全为空，capability 应为 unconfigured
+      LLM_PROVIDER: openai_compatible
+      LLM_BASE_URL: ""
+      LLM_API_KEY: ""
+      LLM_MODEL: ""
+      RETRIEVAL_SCORE_THRESHOLD: ""
+    volumes:
+      - ${E2E_PLAN_NOLLM_DATA:-./.tmp/e2e-plan/current-no-llm}:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: "no"

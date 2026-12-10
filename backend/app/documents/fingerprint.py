@@ -26,7 +26,9 @@ from app.search.schema import (
 PARSER_NAME = "campus-rag-parser"
 PARSER_VERSION = "1.0.0"
 NORMALIZATION_VERSION = "1.0.0"
-CHUNKER_VERSION = "1.0.0"
+# 1.1.0：切片规则把纯小节标题碎片并入相邻正文（91→79 个演示切片），
+# 变更后必须让既有文档的 chunker 指纹失效并重新切片，否则旧切片会被误判为最新。
+CHUNKER_VERSION = "1.1.0"
 VECTOR_COLLECTION_NAME = "campus_chunks_v1"
 VECTOR_SCHEMA_VERSION = "1.0.0"
 

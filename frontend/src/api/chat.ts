@@ -1,8 +1,10 @@
 /**
  * ``POST /api/chat/stream`` 的请求契约与 SSE 载荷类型（PRODUCT_SPEC 6.3）。
  *
- * 请求体**严格**只有 ``messages`` 与 ``filters``：不存在 session_id / conversation_id，
- * 后端也没有服务端会话。``streamChat`` 只负责建立流，正文由 Chat Store 逐块解析。
+ * 请求体由 ``messages`` + ``filters`` 组成；``mode: "planning"`` 时额外携带
+ * ``academic`` 两个显式 ID，由服务端调用确定性规则引擎（不经过大模型）。
+ * 不存在 session_id / conversation_id，后端也没有服务端会话。
+ * ``streamChat`` 只负责建立流，正文由 Chat Store 逐块解析。
  */
 
 import { postStream } from './client'
@@ -10,6 +12,14 @@ import { postStream } from './client'
 /** ``done.outcome`` 只允许这三种取值。 */
 export const CHAT_OUTCOMES = ['answered', 'refused', 'conflict'] as const
 export type ChatOutcome = (typeof CHAT_OUTCOMES)[number]
+
+/** 请求模式：普通 RAG 问答，或用户显式触发的确定性学业规划计算。 */
+export const CHAT_MODES = ['rag', 'planning'] as const
+export type ChatMode = (typeof CHAT_MODES)[number]
+
+/** ``done.answer_source``：回答由检索问答生成，还是由确定性规则引擎生成。 */
+export const CHAT_ANSWER_SOURCES = ['rag', 'planning'] as const
+export type ChatAnswerSource = (typeof CHAT_ANSWER_SOURCES)[number]
 
 /** 后端 messages 的数量上限（app/chat/schemas.py）。 */
 export const MIN_CHAT_MESSAGES = 1
@@ -36,9 +46,19 @@ export interface ChatFilters {
   doc_category: string | null
 }
 
+/** 规划模式必须显式给出的两个上下文 ID；前端绝不替用户挑选。 */
+export interface ChatAcademicSelection {
+  record_set_id: string
+  rule_set_id: string
+}
+
 export interface ChatRequestBody {
   messages: ChatMessagePayload[]
   filters: ChatFilters
+  /** 缺省为 ``rag``；只有用户显式点击「计算学分缺口」时才发送 ``planning``。 */
+  mode?: ChatMode
+  /** 仅 ``mode === 'planning'`` 时出现，且两个 ID 必须由用户显式选择。 */
+  academic?: ChatAcademicSelection
 }
 
 /** ``event: citation`` 的 13 个字段（不含分数、路径或内部诊断）。 */
@@ -63,6 +83,11 @@ export interface ChatDone {
   outcome: ChatOutcome
   reason_code: string | null
   citation_count: number
+  /**
+   * 回答来源：``planning`` 表示正文由确定性规则引擎模板生成（数字不是模型算的）。
+   * 普通问答路径不发送该字段，因此这里允许缺省。
+   */
+  answer_source?: ChatAnswerSource | null
 }
 
 export interface ChatStreamErrorPayload {

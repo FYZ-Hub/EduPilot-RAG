@@ -141,7 +141,93 @@ def chunk_blocks(
         current_length = candidate_length
 
     flush()
-    return drafts
+    return _merge_section_headings(drafts)
+
+
+def _is_section_heading(draft: ChunkDraft) -> bool:
+    """判断草稿是否只是**小节标题**（无正文、无句读、与定位末级标题完全一致）。
+
+    这类碎片不承载任何事实，却会占用检索名额与引用编号；把它并入紧随其后的正文
+    切片，可以提升单条证据的信息密度，同时不改变定位语义。
+    """
+    text = draft.text.strip()
+    if not text or len(text) > 40:
+        return False
+    if any(char in text for char in SENTENCE_TERMINATORS):
+        return False
+    section_title = draft.locator.get("section_title")
+    if not isinstance(section_title, str) or not section_title.strip():
+        return False
+    return text == section_title.split(" > ")[-1].strip()
+
+
+MAX_MERGED_CHARS = 700
+# 合并标题与正文时，定位必须相容：页码/工作表相同，章节沿同一祖先链，
+# 且标题块整体位于正文档块之前；否则只保留标题自己的定位，不合并。
+_BREAK_FIELDS = ("page_number", "sheet_name")
+
+
+def _section_is_ancestor(heading_section: object, body_section: object) -> bool:
+    if not isinstance(heading_section, str) or not heading_section.strip():
+        return heading_section == body_section
+    if not isinstance(body_section, str) or not body_section.strip():
+        return False
+    heading = heading_section.strip()
+    body = body_section.strip()
+    return body == heading or body.startswith(f"{heading} > ")
+
+
+def _locator_compatible(pending: Sequence[ChunkDraft], body: ChunkDraft) -> bool:
+    for draft in (*pending, body):
+        if any(draft.locator.get(field) != body.locator.get(field) for field in _BREAK_FIELDS):
+            return False
+        if not _section_is_ancestor(draft.locator.get("section_title"), body.locator.get("section_title")):
+            return False
+    previous_end: int | None = None
+    for draft in (*pending, body):
+        start = draft.locator.get("block_start")
+        end = draft.locator.get("block_end")
+        if not isinstance(start, int) or not isinstance(end, int):
+            return False
+        if previous_end is not None and start <= previous_end:
+            return False
+        previous_end = end
+    return True
+
+
+def _merged_locator(pending: Sequence[ChunkDraft], body: ChunkDraft) -> dict:
+    locator = dict(body.locator)
+    locator["block_start"] = pending[0].locator["block_start"]
+    locator["block_end"] = body.locator["block_end"]
+    return locator
+
+
+def _merge_section_headings(drafts: Sequence[ChunkDraft]) -> list[ChunkDraft]:
+    """把纯小节标题碎片并入下一条切片；不合并时逐条保留原文本与各自定位。"""
+    merged: list[ChunkDraft] = []
+    pending: list[ChunkDraft] = []
+    for draft in drafts:
+        if _is_section_heading(draft):
+            pending.append(draft)
+            continue
+        if pending:
+            prefix = "\n".join(item.text.strip() for item in pending)
+            candidate = f"{prefix}\n{draft.text}"
+            if _locator_compatible(pending, draft) and len(candidate) <= MAX_MERGED_CHARS:
+                draft = replace(
+                    draft,
+                    text=candidate,
+                    locator=_merged_locator(pending, draft),
+                )
+            else:
+                # 定位不相容或合并会突破长度上限：每条标题按自己的文本与定位保留。
+                merged.extend(pending)
+            pending = []
+        merged.append(draft)
+    if pending:
+        # 文件末尾没有正文可并入：逐条保留标题切片及其真实定位。
+        merged.extend(pending)
+    return [replace(draft, chunk_index=index) for index, draft in enumerate(merged)]
 
 
 def _header_overhead(present: Sequence[ChunkUnit], unit: ChunkUnit) -> int:

@@ -105,6 +105,20 @@ class _RuleEvidence:
 
 
 @dataclass(frozen=True)
+class RuleEvidenceIndex:
+    """培养方案三类证据的公开索引：表头、类别最低学分、课程目录。
+
+    ``PlanningResult.evidence`` 只带 ``doc_id``，无法区分"某个类别的最低学分"
+    与"某门课程的学分"。聊天页的确定性规划入口需要逐条引用，因此在
+    不改变 ``build_plan`` 的前提下，直接复用 :func:`load_rule` 已校验的映射。
+    """
+
+    header: str
+    by_category: dict[str, str]
+    by_course: dict[str, str]
+
+
+@dataclass(frozen=True)
 class TimeConflictFinding:
     """时间冲突发现：稳定文案 + 冲突双方的真实 (chunk_id, doc_id)。"""
 
@@ -302,6 +316,25 @@ def load_rule(
         source_chunk_id=header,
     )
     return rule, _RuleEvidence(header=header, by_category=by_category, by_course=by_course)
+
+
+def rule_evidence_index(
+    session: Session, rule_set: AcademicRuleSet
+) -> RuleEvidenceIndex:
+    """读取培养方案的三类证据 chunk（表头/类别/课程），不计算任何学分。
+
+    与 :func:`build_plan` 使用同一套可见性校验与 ``_require_chunk`` 断言：
+    任何一个 chunk 缺失都会抛 ``ACADEMIC_EVIDENCE_UNAVAILABLE``，绝不返回空引用。
+    """
+
+    active_version = active_demo_version(session)
+    loaded = _load_rule_set(session, rule_set.id, active_version)
+    _, evidence = load_rule(session, loaded)
+    return RuleEvidenceIndex(
+        header=evidence.header,
+        by_category=dict(evidence.by_category),
+        by_course=dict(evidence.by_course),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +721,7 @@ def _as_api_error(error: AcademicDataError) -> ApiError:
 __all__ = [
     "SCHEDULE_CONFLICT_MESSAGE",
     "SCHEDULE_DOC_CATEGORY",
+    "RuleEvidenceIndex",
     "TimeConflictFinding",
     "build_plan",
     "document_term",
@@ -697,5 +731,6 @@ __all__ = [
     "load_rule",
     "normalize_term",
     "record_schedule_conflicts",
+    "rule_evidence_index",
     "schedule_document_conflicts",
 ]

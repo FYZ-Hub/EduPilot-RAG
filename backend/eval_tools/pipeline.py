@@ -38,6 +38,12 @@ from app.vector.store import ChromaVectorStore
 from app.worker.runner import Worker
 
 from eval_tools.matching import RetrievedSource
+from eval_tools.qa.provider_diagnostics import (
+    ProviderFailureDiagnostics,
+    provider_prompt_version,
+    runtime_path_for,
+    write_provider_runtime,
+)
 from eval_tools.qa.providers import (
     AuditRegistry,
     AuditedEmbedding,
@@ -370,6 +376,7 @@ def open_semantic_eval_environment(
     *,
     demo_dataset_path: Path | None = None,
     demo_dataset_version: str | None = None,
+    provider_diagnostics_path: Path | None = None,
 ) -> Iterator[EvalEnvironment]:
     """打开 semantic_api 评测环境：隔离目录 + 真实 Provider 审计包装。
 
@@ -395,19 +402,44 @@ def open_semantic_eval_environment(
         embedding=status.embedding, rerank=status.rerank, llm=status.llm
     )
     raw_llm = build_llm_provider(settings)
+    diagnostics = (
+        None
+        if provider_diagnostics_path is None
+        else ProviderFailureDiagnostics(
+            provider_diagnostics_path,
+            # 运行期从**实际 Provider 实例**读取，绝不写死版本号
+            prompt_version=lambda: getattr(
+                getattr(raw_llm, "descriptor", None), "prompt_version", None
+            ),
+        )
+    )
     try:
         with open_eval_environment(settings) as environment:
             environment.audit = audit
             environment.worker.embeddings = AuditedEmbedding(
-                environment.worker.embeddings, audit.embedding
+                environment.worker.embeddings, audit.embedding, diagnostics=diagnostics
             )
-            environment.reranker = AuditedReranker(environment.reranker, audit.rerank)
-            environment.llm = AuditedLLM(raw_llm, audit.llm)
-            environment.judge = JudgeAdapter(raw_llm, meter=audit.judge)
+            environment.reranker = AuditedReranker(
+                environment.reranker, audit.rerank, diagnostics=diagnostics
+            )
+            environment.llm = AuditedLLM(raw_llm, audit.llm, diagnostics=diagnostics)
+            environment.judge = JudgeAdapter(
+                raw_llm, meter=audit.judge, diagnostics=diagnostics
+            )
             environment.snapshotter = build_snapshotter(
                 environment.session_factory, environment.worker.vectors
             )
             environment.rebuild_chain()
+            if provider_diagnostics_path is not None:
+                write_provider_runtime(
+                    runtime_path_for(provider_diagnostics_path),
+                    versions={
+                        "llm": lambda: provider_prompt_version(raw_llm),
+                        "judge": lambda: provider_prompt_version(
+                            getattr(environment.judge, "provider", raw_llm)
+                        ),
+                    },
+                )
             yield environment
     finally:
         raw_llm.close()

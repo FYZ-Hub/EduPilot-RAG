@@ -343,6 +343,59 @@ def test_open_semantic_eval_environment_wraps_and_splits_accounting(
     assert llm.closed >= 1  # 退出时关闭底层 LLM
 
 
+def test_open_semantic_eval_environment_records_runtime_version_on_success(
+    tmp_path, monkeypatch
+) -> None:
+    """全成功 run 也要留下运行期 prompt_version；本用例不制造任何失败。"""
+    embedding = FakeEmbedding()
+    reranker = FakeReranker()
+    llm = FakeLLM(outputs=["回答"])
+    llm.descriptor = {
+        "provider": "openai_compatible",
+        "model": "fake-llm",
+        "prompt_version": "runtime-answer-v9",
+    }
+    _patch_provider_factories(
+        monkeypatch, embedding=embedding, reranker=reranker, llm=llm
+    )
+
+    diag_dir = tmp_path / "diag"
+    diag_path = diag_dir / "provider-diagnostics.jsonl"
+    work = tmp_path / "run-runtime"
+    with open_semantic_eval_environment(
+        _semantic_base(tmp_path), work, provider_diagnostics_path=diag_path
+    ) as environment:
+        assert asyncio.run(environment.llm.generate(system="s", user="u")) == "回答"
+        assert (environment.audit.llm.calls, environment.audit.llm.ok) == (1, 1)
+
+    runtime_path = diag_dir / "provider-runtime.json"
+    payload = json.loads(runtime_path.read_text(encoding="utf-8"))
+    assert payload["schema"] == "eval-provider-runtime/1"
+    assert payload["providers"] == [
+        {"provider": "llm", "prompt_version": "runtime-answer-v9"},
+        {"provider": "judge", "prompt_version": "runtime-answer-v9"},
+    ]
+    # 全成功时不应产生失败 JSONL
+    assert not diag_path.exists()
+
+
+def test_open_semantic_eval_environment_without_diagnostics_writes_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    _patch_provider_factories(
+        monkeypatch,
+        embedding=FakeEmbedding(),
+        reranker=FakeReranker(),
+        llm=FakeLLM(outputs=["回答"]),
+    )
+    work = tmp_path / "run-no-diag"
+    with open_semantic_eval_environment(_semantic_base(tmp_path), work) as environment:
+        assert environment.audit is not None
+
+    assert list(tmp_path.rglob("provider-runtime.json")) == []
+    assert list(tmp_path.rglob("provider-diagnostics.jsonl")) == []
+
+
 def test_open_semantic_eval_environment_marks_unconfigured_without_credentials(
     tmp_path, monkeypatch
 ) -> None:

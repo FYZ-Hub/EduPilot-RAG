@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
   fetchRetrievalOptions: vi.fn(),
   fetchSource: vi.fn(),
+  fetchAcademicOptions: vi.fn(),
 }))
 
 vi.mock('@/api/health', async () => {
@@ -57,6 +58,11 @@ vi.mock('@/api/demo', async () => {
 vi.mock('@/api/chat', async () => {
   const actual = await vi.importActual<typeof import('@/api/chat')>('@/api/chat')
   return { ...actual, streamChat: mocks.streamChat }
+})
+
+vi.mock('@/api/academic', async () => {
+  const actual = await vi.importActual<typeof import('@/api/academic')>('@/api/academic')
+  return { ...actual, fetchAcademicOptions: mocks.fetchAcademicOptions }
 })
 
 vi.mock('@/api/retrieval', async () => {
@@ -1039,5 +1045,132 @@ describe('ChatView scrolling and lifecycle', () => {
     wrapper.unmount()
 
     expect(signal.aborted).toBe(true)
+  })
+})
+
+describe('ChatView deterministic planning entry', () => {
+  const academicOptions = {
+    record_sets: [
+      { id: 'rs-1', name: '匿名学生A · 课程记录', source_doc_id: 'doc-a', status: 'ready', updated_at: null },
+      { id: 'rs-2', name: '匿名学生B · 课程记录', source_doc_id: 'doc-b', status: 'ready', updated_at: null },
+    ],
+    rule_sets: [
+      {
+        id: 'rule-1',
+        name: '计算机科学与技术 · 2026 版培养方案',
+        major: '计算机科学与技术',
+        admission_year: 2026,
+        rule_version: '2026.1',
+        effective_from: '2026-09-01',
+        source_doc_id: 'doc-plan',
+        status: 'ready',
+      },
+    ],
+  }
+
+  const planningDone = {
+    request_id: 'req-plan',
+    outcome: 'answered',
+    reason_code: null,
+    citation_count: 1,
+    answer_source: 'planning',
+  }
+
+  beforeEach(() => {
+    for (const mock of Object.values(mocks)) {
+      mock.mockReset()
+    }
+    mocks.fetchAcademicOptions.mockResolvedValue(academicOptions)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('never calls the planning API before an explicit selection and a button click', async () => {
+    const wrapper = await mountReady()
+
+    expect(mocks.fetchAcademicOptions).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="chat-planning-calculate"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="chat-planning-toggle"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.fetchAcademicOptions).toHaveBeenCalledTimes(1)
+    const calculate = wrapper.get('[data-testid="chat-planning-calculate"]')
+    // 选项已加载但用户还没选择：绝不自动挑选
+    expect(calculate.attributes('disabled')).toBeDefined()
+    expect(mocks.streamChat).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('sends the fixed question with the two explicit IDs and labels the answer as rule-engine output', async () => {
+    mocks.streamChat.mockResolvedValue(
+      responseOf([
+        frame('citation', citation()),
+        frame('token', { text: '【规则引擎计算】毕业要求 20.0 学分，已获得 4.0 学分，在修 6.0 学分，剩余 10.0 学分。[1]' }),
+        frame('done', planningDone),
+      ]),
+    )
+    const wrapper = await mountReady()
+
+    await wrapper.get('[data-testid="chat-planning-toggle"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('#ep-record-set').setValue('rs-1')
+    await wrapper.get('#ep-rule-set').setValue('rule-1')
+    await flushPromises()
+
+    const calculate = wrapper.get('[data-testid="chat-planning-calculate"]')
+    expect(calculate.attributes('disabled')).toBeUndefined()
+
+    await calculate.trigger('click')
+    await flushPromises()
+
+    expect(mocks.streamChat).toHaveBeenCalledTimes(1)
+    const [body] = mocks.streamChat.mock.calls[0]
+    expect(body.mode).toBe('planning')
+    expect(body.academic).toEqual({ record_set_id: 'rs-1', rule_set_id: 'rule-1' })
+    expect(body.messages.length).toBeGreaterThan(0)
+    expect(body.messages.at(-1).content).toContain('计算学分缺口')
+
+    // 来源徽标与「前往完整学业规划」入口（链接必须带回本次选择的两个 ID）
+    expect(wrapper.find('.ep-msg__badge').text()).toBe('规则引擎计算')
+    const planningLink = wrapper.find('[data-testid="chat-plan-answer-link"]')
+    expect(planningLink.exists()).toBe(true)
+    const linkHref = planningLink.find('a').attributes('href') ?? ''
+    expect(linkHref).toContain('/planning')
+    expect(linkHref).toContain('record_set_id=rs-1')
+    expect(linkHref).toContain('rule_set_id=rule-1')
+
+    // 引用仍然可以跳到真实来源
+    await wrapper.find('.ep-evidence-card__open').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchSource).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchSource.mock.calls[0][0]).toBe(citation().chunk_id)
+    wrapper.unmount()
+  })
+
+  it('keeps the RAG path and its refusal untouched when the planning panel stays closed', async () => {
+    mocks.streamChat.mockResolvedValue(
+      responseOf([
+        frame('token', { text: '该问题需要依据个人课程记录进行确定性学分计算，暂时无法回答。' }),
+        frame('done', {
+          request_id: 'req-refused',
+          outcome: 'refused',
+          reason_code: 'planning_unavailable',
+          citation_count: 0,
+        }),
+      ]),
+    )
+    const wrapper = await mountReady()
+
+    await ask(wrapper, '我还差多少学分才能毕业？')
+
+    const [body] = mocks.streamChat.mock.calls[0]
+    expect(body.mode).toBeUndefined()
+    expect(body.academic).toBeUndefined()
+    expect(wrapper.find('.ep-msg__badge').text()).toBe('基于知识库')
+    expect(wrapper.find('[data-testid="chat-plan-answer-link"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

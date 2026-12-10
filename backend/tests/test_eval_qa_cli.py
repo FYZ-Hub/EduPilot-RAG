@@ -246,6 +246,34 @@ def test_profile_defaults_to_offline_fake() -> None:
     )
 
 
+def test_provider_diagnostics_is_off_by_default() -> None:
+    assert cli._parse_args(["--output-dir", "/tmp/x"]).provider_diagnostics is False
+    assert (
+        cli._parse_args(["--output-dir", "/tmp/x", "--provider-diagnostics"]).provider_diagnostics
+        is True
+    )
+
+
+def test_semantic_forwards_provider_diagnostics_path(
+    semantic_dirs, monkeypatch, tmp_path, capsys
+) -> None:
+    calls, _ = _install_semantic(monkeypatch)
+    output_dir, work_dir = semantic_dirs
+
+    assert cli.main(_semantic_args(semantic_dirs) + ["--provider-diagnostics"]) == 0
+    path = calls[-1]["kwargs"].get("provider_diagnostics_path")
+    assert path == output_dir / "provider-diagnostics.jsonl"
+
+
+def test_semantic_without_flag_passes_no_diagnostics_path(
+    semantic_dirs, monkeypatch, tmp_path, capsys
+) -> None:
+    calls, _ = _install_semantic(monkeypatch)
+
+    assert cli.main(_semantic_args(semantic_dirs)) == 0
+    assert calls[-1]["kwargs"].get("provider_diagnostics_path") is None
+
+
 def test_unknown_profile_is_rejected() -> None:
     with pytest.raises(SystemExit):
         cli._parse_args(["--profile", "semantic", "--output-dir", "/tmp/x"])

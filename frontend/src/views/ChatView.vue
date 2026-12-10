@@ -13,6 +13,7 @@ import { ElMessage } from 'element-plus'
 
 import { MAX_CHAT_MESSAGE_CHARS, type ChatCitation } from '@/api/chat'
 import { isNearBottom } from '@/domain/scroll'
+import AcademicSelectionPanel from '@/components/academic/AcademicSelectionPanel.vue'
 import ErrorAlert from '@/components/common/ErrorAlert.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import SourceDrawer from '@/components/common/SourceDrawer.vue'
@@ -21,6 +22,7 @@ import ChatDetailsDialog from '@/components/chat/ChatDetailsDialog.vue'
 import EvidencePanel from '@/components/chat/EvidencePanel.vue'
 import MessageBubble from '@/components/chat/MessageBubble.vue'
 import RetrievalScopePanel from '@/components/chat/RetrievalScopePanel.vue'
+import { useAcademicStore } from '@/stores/academic'
 import { useChatStore, type ChatFilterKey, type ChatTurnMessage } from '@/stores/chat'
 import { useDocumentsStore } from '@/stores/documents'
 import { useHealthStore } from '@/stores/health'
@@ -38,6 +40,7 @@ interface Notice {
 const health = useHealthStore()
 const documents = useDocumentsStore()
 const chat = useChatStore()
+const academic = useAcademicStore()
 
 const scopePanel = ref<InstanceType<typeof RetrievalScopePanel> | null>(null)
 const scrollElement = ref<HTMLElement | null>(null)
@@ -46,6 +49,8 @@ const detailsOpen = ref(false)
 const detailsMessage = ref<ChatTurnMessage | null>(null)
 const sourceOpen = ref(false)
 const sourceChunkId = ref<string | null>(null)
+/** 学业规划选择面板默认收起：只有用户点开后才请求 options，避免聊天页默认多发请求。 */
+const planningOpen = ref(false)
 
 const connected = computed(() => health.connection === 'connected')
 const backendDown = computed(() => health.connection === 'error')
@@ -58,6 +63,40 @@ const bootstrapping = computed(
 const canAsk = computed(
   () => connected.value && chatCapability.value === 'ready' && retrievable.value > 0 && !bootstrapping.value,
 )
+
+/** 学业规划能力与问答能力相互独立：聊天模型未配置时，规则引擎计算仍然可用。 */
+const planningCapability = computed(() => health.capabilities?.planning ?? null)
+const canCalculate = computed(
+  () =>
+    planningCapability.value === 'ready' &&
+    academic.selectedRecordSetId !== null &&
+    academic.selectedRuleSetId !== null &&
+    !chat.streaming &&
+    !academic.calculating,
+)
+/** 答案下方「前往完整学业规划」入口；只在最近一条回答来自规则引擎时出现。 */
+const planAnswerVisible = computed(() => {
+  const last = chat.messages.at(-1)
+  return last !== undefined && last.role === 'assistant' && last.answerSource === 'planning'
+})
+
+/**
+ * 规划答案的跳转地址：必须携带本次计算使用的两个显式 ID，学业规划页才能恢复同一选择
+ * （UI_SPEC 7.3 用 URL query 恢复选择）；缺失时退回不带参数的学业规划页。
+ */
+const planAnswerTarget = computed(() => {
+  const selection = chat.messages.at(-1)?.planningSelection ?? null
+  if (selection === null) {
+    return { path: '/planning' }
+  }
+  return {
+    path: '/planning',
+    query: {
+      record_set_id: selection.record_set_id,
+      rule_set_id: selection.rule_set_id,
+    },
+  }
+})
 
 const disabledReason = computed(() => {
   if (backendDown.value) {
@@ -187,6 +226,24 @@ async function onSubmit(): Promise<void> {
   await chat.send()
 }
 
+/** 展开选择面板（首次展开才拉取 options）；不替用户做任何预选。 */
+function openPlanning(): void {
+  planningOpen.value = true
+  if (academic.options === null && !academic.optionsLoading) {
+    void academic.loadOptions()
+  }
+}
+
+async function onCalculate(): Promise<void> {
+  const recordSetId = academic.selectedRecordSetId
+  const ruleSetId = academic.selectedRuleSetId
+  if (!recordSetId || !ruleSetId || !canCalculate.value) {
+    return
+  }
+  autoFollow.value = true
+  await chat.sendPlanning(recordSetId, ruleSetId)
+}
+
 async function onRetry(): Promise<void> {
   autoFollow.value = true
   await chat.retry()
@@ -310,6 +367,68 @@ onBeforeUnmount(() => {
           @retry="chat.loadOptions()"
         />
 
+        <section class="ep-chat__planning" data-testid="chat-planning">
+          <div class="ep-chat__planning-head">
+            <div class="ep-chat__planning-copy">
+              <p class="ep-chat__planning-title">确定性学业规划</p>
+              <p class="ep-chat__planning-hint">
+                学分缺口由后端规则引擎按你显式选择的课程记录与培养方案计算，数字不经过大模型；答案会带上来源证据。
+              </p>
+            </div>
+            <ElButton
+              v-if="planningCapability === 'ready' && !planningOpen"
+              class="ep-chat__planning-toggle"
+              data-testid="chat-planning-toggle"
+              size="small"
+              @click="openPlanning"
+            >
+              选择课程记录与培养方案
+            </ElButton>
+          </div>
+
+          <p
+            v-if="planningCapability !== 'ready'"
+            class="ep-chat__planning-unavailable"
+            data-testid="chat-planning-unavailable"
+          >
+            学业规划能力不可用（capabilities.planning =
+            {{ planningCapability ?? 'unknown' }}），暂时无法计算学分缺口。
+          </p>
+
+          <div v-else-if="planningOpen" class="ep-chat__planning-body">
+            <AcademicSelectionPanel
+              :options="academic.options"
+              :loading="academic.optionsLoading"
+              :error="academic.optionsError"
+              :selected-record-set-id="academic.selectedRecordSetId"
+              :selected-rule-set-id="academic.selectedRuleSetId"
+              :disabled="chat.streaming || academic.calculating"
+              @select-record="academic.selectRecordSet($event)"
+              @select-rule="academic.selectRuleSet($event)"
+              @retry="academic.loadOptions()"
+            />
+            <div class="ep-chat__planning-actions">
+              <ElButton
+                class="ep-chat__planning-calculate"
+                data-testid="chat-planning-calculate"
+                type="primary"
+                size="small"
+                :disabled="!canCalculate"
+                :loading="chat.streaming"
+                @click="onCalculate"
+              >
+                计算学分缺口
+              </ElButton>
+              <RouterLink class="ep-chat__planning-link" to="/planning">
+                前往完整学业规划
+              </RouterLink>
+            </div>
+            <p v-if="!canCalculate && !chat.streaming" class="ep-chat__planning-hint">
+              请分别选择课程记录集与培养方案，再点击「计算学分缺口」；未选择时不会自动挑选。
+            </p>
+          </div>
+        </section>
+
         <div
           ref="scrollElement"
           class="ep-chat__scroll"
@@ -356,6 +475,16 @@ onBeforeUnmount(() => {
             @copy="copyAnswer(liveMessage)"
             @details="openDetails(liveMessage)"
           />
+
+          <p
+            v-if="planAnswerVisible"
+            class="ep-chat__answer-plan"
+            data-testid="chat-plan-answer-link"
+          >
+            <RouterLink :to="planAnswerTarget"
+              >该答案由规则引擎计算，前往完整学业规划查看全部证据 →</RouterLink
+            >
+          </p>
         </div>
 
         <div class="ep-chat__composer">
@@ -488,6 +617,67 @@ onBeforeUnmount(() => {
 .ep-chat__composer {
   display: flex;
   flex-direction: column;
+}
+
+.ep-chat__planning {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-3);
+  padding: var(--ep-space-4);
+  border: 1px solid var(--ep-color-border);
+  border-radius: var(--ep-radius-card);
+  background: #fff;
+}
+
+.ep-chat__planning-head {
+  display: flex;
+  gap: var(--ep-space-4);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.ep-chat__planning-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-1);
+  min-width: 0;
+}
+
+.ep-chat__planning-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.ep-chat__planning-hint,
+.ep-chat__planning-unavailable {
+  margin: 0;
+  color: var(--ep-color-text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.ep-chat__planning-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-3);
+}
+
+.ep-chat__planning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ep-space-3);
+  align-items: center;
+}
+
+.ep-chat__planning-link,
+.ep-chat__answer-plan a {
+  color: var(--ep-color-primary);
+  font-size: 13px;
+}
+
+.ep-chat__answer-plan {
+  margin: 0;
+  font-size: 13px;
 }
 
 .ep-chat__aside {

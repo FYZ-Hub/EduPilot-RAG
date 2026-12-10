@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * 单条消息（UI_SPEC 6.5）：用户消息右对齐、助手消息左对齐并标注「基于知识库」，
- * 终止状态各自使用中性 / 警告 / 错误卡，不把拒答、停止或冲突渲染成红色错误。
+ * 单条消息（UI_SPEC 6.5）：用户消息右对齐、助手消息左对齐并标注来源
+ * （``基于知识库`` 或规则引擎计算的 ``规则引擎计算``），终止状态各自使用中性 / 警告 / 错误卡，
+ * 不把拒答、停止或冲突渲染成红色错误。
  */
 import { computed } from 'vue'
 
@@ -52,7 +53,13 @@ const messageError = computed(() =>
 <template>
   <article class="ep-msg" :class="isUser ? 'ep-msg--user' : 'ep-msg--assistant'">
     <div class="ep-msg__bubble">
-      <p v-if="!isUser" class="ep-msg__badge">基于知识库</p>
+      <p
+        v-if="!isUser"
+        class="ep-msg__badge"
+        :data-answer-source="message.answerSource === 'planning' ? 'planning' : 'rag'"
+      >
+        {{ message.answerSource === 'planning' ? '规则引擎计算' : '基于知识库' }}
+      </p>
 
       <MessageContent
         :content="message.content"

@@ -234,6 +234,19 @@ function rowRange(
   margin-top: var(--ep-space-2);
 }
 
+/* 定位标签（尤其章节标题）可能很长：窄屏下必须换行，不能把整页撑出横向滚动条 */
+.ep-evidence-card__locator :deep(.el-tag) {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+}
+
+.ep-evidence-card__locator :deep(.el-tag__content) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .ep-evidence-card__quote {
   margin: var(--ep-space-3) 0;
   padding: var(--ep-space-3);

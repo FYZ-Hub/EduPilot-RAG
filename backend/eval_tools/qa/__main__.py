@@ -79,6 +79,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--demo-dataset-path", default="/app/demo")
     parser.add_argument("--demo-dataset-version", default="2026.1")
     parser.add_argument("--run-id", default=None)
+    parser.add_argument(
+        "--provider-diagnostics",
+        action="store_true",
+        help=(
+            "把 Provider 失败的固定白名单类别、上游 HTTP 状态码与运行期 prompt_version "
+            "写入 <output-dir>/provider-diagnostics.jsonl（默认关闭，不影响报告 schema）"
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -220,6 +228,11 @@ def _run_semantic(args: argparse.Namespace) -> int:
             work_dir,
             demo_dataset_path=Path(args.demo_dataset_path),
             demo_dataset_version=args.demo_dataset_version,
+            provider_diagnostics_path=(
+                output_dir / "provider-diagnostics.jsonl"
+                if args.provider_diagnostics
+                else None
+            ),
         ) as environment:
             environment.ingest_demo()
             results = evaluate_cases(environment, cases)

@@ -10,7 +10,11 @@ from tests.conftest import DEMO_DATASET_PATH
 from app import constants
 from app.demo.manifest import load_manifest
 from app.documents.chunking import ChunkSourceBlock, chunk_blocks, compute_chunk_id
-from app.documents.chunking.chunker import normalize_chunk_text
+from app.documents.chunking.chunker import (
+    ChunkDraft,
+    _merge_section_headings,
+    normalize_chunk_text,
+)
 from app.documents.fingerprint import CHUNKER_VERSION, PARSER_VERSION
 from app.documents.parsing import parse_document
 
@@ -322,3 +326,258 @@ def test_all_demo_documents_yield_stable_chunks() -> None:
             assert all(draft.locator["page_number"] for draft in first), document.path
         if document.file_type == constants.FILE_TYPE_XLSX:
             assert all(draft.locator["sheet_name"] for draft in first), document.path
+
+
+# --- 标题合并的定位相容性 ---------------------------------------------------
+
+
+def _heading(index: int, text: str, **overrides) -> dict:
+    values = {
+        "block_index": index,
+        "text": text,
+        "block_type": "heading",
+    }
+    values.update(overrides)
+    return values
+
+
+def test_short_paragraph_is_not_mistaken_for_section_heading() -> None:
+    """短段落如果不等于定位末级标题，就不能当作标题合并。"""
+    source = _blocks(
+        _paragraph(0, "总则", section_title="第一章 总则 > 一、适用范围"),
+        _paragraph(1, "本办法适用于全体本科生。", section_title="第一章 总则 > 一、适用范围"),
+    )
+    drafts = chunk_blocks(source, target_chars=TARGET, overlap_chars=OVERLAP)
+
+    assert len(drafts) == 1
+    assert drafts[0].text.startswith("总则\n本办法")
+
+
+def test_section_heading_only_chunks_merge_into_next_body() -> None:
+    """只有小节标题、没有正文的切片并入紧随其后的正文切片。"""
+    source = _blocks(
+        _heading(0, "一、学分要求", section_title="第一章 总则 > 一、学分要求"),
+        _paragraph(
+            1,
+            "毕业总学分 160.0，其中专业核心 45 学分。",
+            section_title="第一章 总则 > 一、学分要求",
+        ),
+    )
+    drafts = chunk_blocks(source, target_chars=TARGET, overlap_chars=OVERLAP)
+
+    assert len(drafts) == 1
+    assert drafts[0].text.startswith("一、学分要求\n毕业总学分")
+    assert drafts[0].locator["block_start"] == 0
+    assert drafts[0].locator["block_end"] == 1
+
+
+def test_merged_heading_extends_block_range_but_keeps_body_section() -> None:
+    """合并后块范围从标题开始，但章节标题取正文（更具体的那一层）。"""
+    drafts = [
+        ChunkDraft(0, "一、学分要求", {"page_number": 1, "block_start": 0, "block_end": 0, "section_title": "第一章 总则 > 一、学分要求"}),
+        ChunkDraft(1, "毕业总学分 160.0。", {"page_number": 1, "block_start": 1, "block_end": 1, "section_title": "第一章 总则 > 一、学分要求"}),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert len(merged) == 1
+    assert merged[0].text == "一、学分要求\n毕业总学分 160.0。"
+    assert merged[0].locator["block_start"] == 0
+    assert merged[0].locator["block_end"] == 1
+    assert merged[0].locator["section_title"] == "第一章 总则 > 一、学分要求"
+
+
+def test_heading_merge_covers_gap_blocks_without_lying_about_range() -> None:
+    """标题与正文之间隔着空块时，块范围覆盖到正文但不伪造中间内容。"""
+    drafts = [
+        ChunkDraft(0, "一、学分要求", {"block_start": 0, "block_end": 0, "section_title": "第一章 总则 > 一、学分要求"}),
+        ChunkDraft(1, "毕业总学分 160.0。", {"block_start": 2, "block_end": 2, "section_title": "第一章 总则 > 一、学分要求"}),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert len(merged) == 1
+    assert merged[0].locator["block_start"] == 0
+    assert merged[0].locator["block_end"] == 2
+
+
+def test_heading_is_not_merged_across_pages() -> None:
+    """标题与正文跨页时不得合并，避免引用定位指向错误页码。"""
+    drafts = [
+        ChunkDraft(0, "一、学分要求", {"page_number": 1, "block_start": 0, "block_end": 0, "section_title": "第一章 总则 > 一、学分要求"}),
+        ChunkDraft(1, "毕业总学分 160.0。", {"page_number": 2, "block_start": 1, "block_end": 1, "section_title": "第一章 总则 > 一、学分要求"}),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert [draft.text for draft in merged] == ["一、学分要求", "毕业总学分 160.0。"]
+    assert [draft.locator["page_number"] for draft in merged] == [1, 2]
+
+
+def test_heading_is_not_merged_across_sections() -> None:
+    """标题与正文不属于同一章节链时不得合并。"""
+    drafts = [
+        ChunkDraft(0, "一、学分要求", {"block_start": 0, "block_end": 0, "section_title": "第一章 学位 > 一、学分要求"}),
+        ChunkDraft(1, "毕业总学分 160.0。", {"block_start": 1, "block_end": 1, "section_title": "第二章 课程 > 二、课程设置"}),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert [draft.text for draft in merged] == ["一、学分要求", "毕业总学分 160.0。"]
+    assert [draft.locator["section_title"] for draft in merged] == [
+        "第一章 学位 > 一、学分要求",
+        "第二章 课程 > 二、课程设置",
+    ]
+
+
+def test_heading_merge_respects_max_merged_chars() -> None:
+    """合并后超过上限时保持两条切片，不把长正文塞进标题切片。"""
+    body = "学" * 700
+    drafts = [
+        ChunkDraft(0, "一、学分要求", {"block_start": 0, "block_end": 0, "section_title": "第一章 总则 > 一、学分要求"}),
+        ChunkDraft(1, body, {"block_start": 1, "block_end": 1, "section_title": "第一章 总则 > 一、学分要求"}),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert [draft.text for draft in merged] == ["一、学分要求", body]
+
+
+def test_overlong_section_title_is_kept_as_its_own_chunk() -> None:
+    """超过标题长度上限的文本不按标题合并，保留原样。"""
+    title = "一、" + "学分" * 20
+    assert len(title) > 40
+    source = _blocks(_heading(0, title, section_title=f"第一章 总则 > {title}"))
+    drafts = chunk_blocks(source, target_chars=TARGET, overlap_chars=0)
+
+    assert [draft.text for draft in drafts] == [title]
+
+
+def test_trailing_section_heading_keeps_its_locator() -> None:
+    """文件末尾的标题不丢弃、不拼接，各自保留定位。"""
+    source = _blocks(
+        _heading(0, "附录一 材料清单", section_title="附录 > 附录一 材料清单"),
+        _heading(1, "附录二 联系方式", section_title="附录 > 附录二 联系方式"),
+    )
+    drafts = chunk_blocks(source, target_chars=10, overlap_chars=0)
+
+    assert [draft.text for draft in drafts] == ["附录一 材料清单", "附录二 联系方式"]
+    assert [draft.locator["block_start"] for draft in drafts] == [0, 1]
+
+
+def test_consecutive_headings_across_pages_keep_their_own_locators() -> None:
+    """连续标题跨页时逐条保留原文本与各自页码。"""
+    drafts = [
+        ChunkDraft(
+            0,
+            "一、学分要求",
+            {
+                "page_number": 1,
+                "block_start": 0,
+                "block_end": 0,
+                "section_title": "第一章 总则 > 一、学分要求",
+            },
+        ),
+        ChunkDraft(
+            1,
+            "二、课程设置",
+            {
+                "page_number": 2,
+                "block_start": 1,
+                "block_end": 1,
+                "section_title": "第一章 总则 > 二、课程设置",
+            },
+        ),
+        ChunkDraft(
+            2,
+            "专业核心课程共 45 学分。",
+            {
+                "page_number": 2,
+                "block_start": 2,
+                "block_end": 2,
+                "section_title": "第一章 总则 > 二、课程设置",
+            },
+        ),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert [draft.text for draft in merged] == [
+        "一、学分要求",
+        "二、课程设置",
+        "专业核心课程共 45 学分。",
+    ]
+    assert [draft.locator["page_number"] for draft in merged] == [1, 2, 2]
+    assert [draft.locator["block_start"] for draft in merged] == [0, 1, 2]
+
+
+def test_consecutive_headings_across_sections_keep_their_own_locators() -> None:
+    """连续标题跨章节（非同一祖先链）时逐条保留。"""
+    drafts = [
+        ChunkDraft(
+            0,
+            "一、学分要求",
+            {
+                "page_number": 1,
+                "block_start": 0,
+                "block_end": 0,
+                "section_title": "第一章 学位与毕业要求 > 一、学分要求",
+            },
+        ),
+        ChunkDraft(
+            1,
+            "二、课程设置",
+            {
+                "page_number": 1,
+                "block_start": 1,
+                "block_end": 1,
+                "section_title": "第二章 课程体系 > 二、课程设置",
+            },
+        ),
+        ChunkDraft(
+            2,
+            "专业核心课程共 45 学分。",
+            {
+                "page_number": 1,
+                "block_start": 2,
+                "block_end": 2,
+                "section_title": "第二章 课程体系 > 二、课程设置",
+            },
+        ),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert [draft.text for draft in merged] == [
+        "一、学分要求",
+        "二、课程设置",
+        "专业核心课程共 45 学分。",
+    ]
+    assert [draft.locator["section_title"] for draft in merged[:2]] == [
+        "第一章 学位与毕业要求 > 一、学分要求",
+        "第二章 课程体系 > 二、课程设置",
+    ]
+
+
+def test_multiple_trailing_headings_keep_their_own_locators() -> None:
+    """文件末尾残留多个标题时逐条保留，不拼成一条、不借用别人的定位。"""
+    drafts = [
+        ChunkDraft(
+            0,
+            "附录一",
+            {
+                "page_number": 5,
+                "block_start": 0,
+                "block_end": 0,
+                "section_title": "附录 > 附录一",
+            },
+        ),
+        ChunkDraft(
+            1,
+            "附录二",
+            {
+                "page_number": 6,
+                "block_start": 1,
+                "block_end": 1,
+                "section_title": "附录 > 附录二",
+            },
+        ),
+    ]
+    merged = _merge_section_headings(drafts)
+
+    assert [draft.text for draft in merged] == ["附录一", "附录二"]
+    assert [draft.locator["page_number"] for draft in merged] == [5, 6]
+    assert [draft.locator["block_start"] for draft in merged] == [0, 1]

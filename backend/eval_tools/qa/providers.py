@@ -39,6 +39,7 @@ from eval_tools.qa.metrics import (
     record_provider_call,
     rerank_should_call,
 )
+from eval_tools.qa.provider_diagnostics import ProviderFailureDiagnostics
 
 if TYPE_CHECKING:  # 仅类型标注，避免运行时耦合
     from eval_tools.qa.executor import JudgeRequest
@@ -154,11 +155,32 @@ class AuditRegistry:
 
 
 class _Transparent:
-    """透明委托基类：只覆盖需要计数的调用，其余属性全部落到原 Provider。"""
+    """透明委托基类：只覆盖需要计数的调用，其余属性全部落到原 Provider。
 
-    def __init__(self, provider: object, meter: ProviderMeter):
+    ``diagnostics`` 是**旁路**失败诊断（默认关闭）：记录白名单类别、上游状态码与角色，
+    绝不改变审计计数、失败粘滞状态或异常传播。
+    """
+
+    def __init__(
+        self,
+        provider: object,
+        meter: ProviderMeter,
+        *,
+        diagnostics: ProviderFailureDiagnostics | None = None,
+    ):
         self._provider = provider
         self._meter = meter
+        self._diagnostics = diagnostics
+
+    def _record_diagnostic(self, role: str, error: BaseException) -> None:
+        """尽力记录一次旁路诊断；任何失败都被吞掉，绝不影响原请求错误。"""
+        sink = self._diagnostics
+        if sink is None:
+            return
+        try:
+            sink.record(role=role, error=error)
+        except Exception:  # noqa: BLE001 - 诊断不得覆盖原错误
+            pass
 
     @property
     def provider(self) -> object:
@@ -196,6 +218,7 @@ class AuditedEmbedding(_Transparent):
             vectors = self._provider.embed_documents(texts)  # type: ignore[attr-defined]
         except Exception as error:
             self._meter.record(succeeded=False, reason=provider_failure_reason(error))
+            self._record_diagnostic(PROVIDER_EMBEDDING, error)
             raise
         self._meter.record(succeeded=True)
         return vectors
@@ -211,6 +234,7 @@ class AuditedReranker(_Transparent):
             scores = self._provider.rerank(query, candidates)  # type: ignore[attr-defined]
         except Exception as error:
             self._meter.record(succeeded=False, reason=provider_failure_reason(error))
+            self._record_diagnostic(PROVIDER_RERANK, error)
             raise
         self._meter.record(succeeded=True)
         return scores
@@ -237,6 +261,7 @@ class AuditedLLM(_Transparent):
             text = await call(**kwargs)
         except Exception as error:
             self._meter.record(succeeded=False, reason=provider_failure_reason(error))
+            self._record_diagnostic(PROVIDER_LLM, error)
             raise
         self._meter.record(succeeded=True)
         return text
@@ -263,10 +288,12 @@ class JudgeAdapter:
         *,
         meter: ProviderMeter | None = None,
         runner: Callable[[Coroutine[Any, Any, JudgeVerdict]], JudgeVerdict] | None = None,
+        diagnostics: ProviderFailureDiagnostics | None = None,
     ):
         self._provider = provider
         self._meter = meter if meter is not None else ProviderMeter(PROVIDER_JUDGE)
         self._runner = runner if runner is not None else asyncio.run
+        self._diagnostics = diagnostics
 
     @property
     def provider(self) -> object:
@@ -275,6 +302,16 @@ class JudgeAdapter:
     @property
     def meter(self) -> ProviderMeter:
         return self._meter
+
+    def _record_diagnostic(self, error: BaseException) -> None:
+        """旁路诊断（默认关闭）；失败被吞掉，不影响 Judge 的错误语义与重试次数。"""
+        sink = self._diagnostics
+        if sink is None:
+            return
+        try:
+            sink.record(role=PROVIDER_JUDGE, error=error)
+        except Exception:  # noqa: BLE001 - 诊断不得覆盖原错误
+            pass
 
     async def ajudge(self, request: "JudgeRequest") -> JudgeVerdict:
         system, user = build_judge_request(
@@ -290,6 +327,7 @@ class JudgeAdapter:
             raise
         except Exception as error:  # noqa: BLE001 - 只保留异常类名，绝不回显原文
             self._meter.record(succeeded=False, reason=provider_failure_reason(error))
+            self._record_diagnostic(error)
             raise JudgeTransportError(type(error).__name__) from None
 
         try:

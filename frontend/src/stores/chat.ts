@@ -26,10 +26,14 @@ import {
   emptyChatFilters,
   MAX_CHAT_MESSAGE_CHARS,
   streamChat,
+  type ChatAcademicSelection,
+  type ChatAnswerSource,
   type ChatCitation,
   type ChatFilters,
   type ChatMessagePayload,
+  type ChatMode,
   type ChatOutcome,
+  type ChatRequestBody,
 } from '@/api/chat'
 import { ApiError, toApiError } from '@/api/client'
 import { fetchRetrievalOptions, type RetrievalOptions } from '@/api/retrieval'
@@ -51,6 +55,10 @@ export interface ChatTurnMessage {
   content: string
   /** 仅助手消息：终态结论（answered / refused / conflict）。 */
   outcome: ChatOutcome | null
+  /** 仅助手消息：``done.answer_source``；``planning`` 表示正文来自规则引擎模板。 */
+  answerSource?: ChatAnswerSource | null
+  /** 仅规划答案：本次计算使用的两个显式 ID，用于跳转学业规划页时恢复同一选择。 */
+  planningSelection?: ChatAcademicSelection | null
   citations: ChatCitation[]
   requestId: string | null
   /** 仅助手消息：服务端 ``done.reason_code`` 的真实值，前端绝不推断或伪造。 */
@@ -68,6 +76,14 @@ export interface ChatTurnMessage {
 export type ChatFilterKey = 'major' | 'grade_year' | 'semester' | 'doc_category'
 
 const FILTER_KEYS: readonly ChatFilterKey[] = ['major', 'grade_year', 'semester', 'doc_category']
+
+/**
+ * 「计算学分缺口」按钮发送的固定问题。
+ *
+ * 规划分支要求请求体仍满足「非空 messages」的既有契约，因此按钮**不**使用空消息特例；
+ * 这句话只描述要执行的动作，不包含任何课程、学分或学期事实。
+ */
+export const PLANNING_QUESTION_TEXT = '请根据我选择的课程记录和培养方案，计算学分缺口，并给出每一条结论的依据。'
 
 function byCitationIndex(left: ChatCitation, right: ChatCitation): number {
   return left.citation_index - right.citation_index
@@ -102,6 +118,8 @@ export const useChatStore = defineStore('chat', () => {
   const stopped = ref(false)
   const interrupted = ref(false)
   const outcome = ref<ChatOutcome | null>(null)
+  /** 服务端 ``done.answer_source``；唯一来源是 done 事件，前端绝不推断。 */
+  const answerSource = ref<ChatAnswerSource | null>(null)
   const streamError = ref<ApiError | null>(null)
   const requestId = ref<string | null>(null)
   /** 服务端 ``done.reason_code``；唯一来源是 done 事件。 */
@@ -113,6 +131,11 @@ export const useChatStore = defineStore('chat', () => {
 
   let controller: AbortController | null = null
   let counter = 0
+  /** 最近一次请求的模式与上下文；``retry`` 必须原样重放，不得退回 RAG 路径。 */
+  let lastRequest: { mode: ChatMode; academic: ChatAcademicSelection | null } = {
+    mode: 'rag',
+    academic: null,
+  }
 
   const canSend = computed(() => !streaming.value && question.value.trim().length > 0)
 
@@ -174,6 +197,7 @@ export const useChatStore = defineStore('chat', () => {
     citations.value = []
     selectedCitationIndex.value = null
     outcome.value = null
+    answerSource.value = null
     streamError.value = null
     requestId.value = null
     reasonCode.value = null
@@ -237,7 +261,25 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     question.value = ''
+    lastRequest = { mode: 'rag', academic: null }
     await runTurn(text, true)
+  }
+
+  /**
+   * 用户显式点击「计算学分缺口」时调用：只发送固定问题 + 显式选择的两个 ID。
+   *
+   * 不修改输入框、不做意图识别；两个 ID 不齐或已有活动请求时是安全空操作。
+   */
+  async function sendPlanning(recordSetId: string, ruleSetId: string): Promise<void> {
+    if (streaming.value || !recordSetId || !ruleSetId) {
+      return
+    }
+    validationError.value = null
+    lastRequest = {
+      mode: 'planning',
+      academic: { record_set_id: recordSetId, rule_set_id: ruleSetId },
+    }
+    await runTurn(PLANNING_QUESTION_TEXT, true)
   }
 
   /**
@@ -294,7 +336,9 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  function createAssistantMessage(): ChatTurnMessage {
+  function createAssistantMessage(
+    selection: ChatAcademicSelection | null = null,
+  ): ChatTurnMessage {
     return {
       id: nextId('assistant'),
       role: 'assistant',
@@ -308,11 +352,19 @@ export const useChatStore = defineStore('chat', () => {
       errorMessage: streamError.value?.message ?? null,
       interrupted: interrupted.value,
       stopped: stopped.value,
+      answerSource: answerSource.value,
+      planningSelection: answerSource.value === 'planning' ? selection : null,
     }
   }
 
-  /** 执行一轮问答；``appendUser`` 为 false 时视为对同一条问题的重试。 */
+  /**
+   * 执行一轮问答；``appendUser`` 为 false 时视为对同一条问题的重试。
+   *
+   * 请求模式与规划上下文来自 :data:`lastRequest`：规划分支必须保留用户当时显式选择的
+   * 两个 ID，重试时不得退化成普通 RAG 问答。
+   */
   async function runTurn(text: string, appendUser: boolean): Promise<void> {
+    const request = lastRequest
     resetStreamState()
     const replaceId = appendUser ? null : lastIncompleteAssistantId()
     if (appendUser) {
@@ -340,6 +392,7 @@ export const useChatStore = defineStore('chat', () => {
         doneOutcome = event.done.outcome
         doneRequestId = event.done.request_id
         doneReasonCode = event.done.reason_code
+        answerSource.value = event.done.answer_source ?? null
         return
       }
       // 流内 error：保留部分回答与引用，只记录错误本身
@@ -354,13 +407,15 @@ export const useChatStore = defineStore('chat', () => {
 
     let failure: ApiError | null = null
     try {
-      const response = await streamChat(
-        {
-          messages: requestMessages(),
-          filters: { ...filters.value },
-        },
-        current.signal,
-      )
+      const payload: ChatRequestBody = {
+        messages: requestMessages(),
+        filters: { ...filters.value },
+      }
+      if (request.mode === 'planning' && request.academic !== null) {
+        payload.mode = 'planning'
+        payload.academic = request.academic
+      }
+      const response = await streamChat(payload, current.signal)
       const body = response.body
       if (!body) {
         throw new ChatStreamProtocolError('invalid_payload')
@@ -421,7 +476,7 @@ export const useChatStore = defineStore('chat', () => {
           next.splice(replaceIndex, 1)
         }
       }
-      next.push(createAssistantMessage())
+      next.push(createAssistantMessage(request.mode === 'planning' ? request.academic : null))
       messages.value = next
     }
   }
@@ -457,6 +512,7 @@ export const useChatStore = defineStore('chat', () => {
     stopped,
     interrupted,
     outcome,
+    answerSource,
     streamError,
     requestId,
     reasonCode,
@@ -467,6 +523,7 @@ export const useChatStore = defineStore('chat', () => {
     activeFilters,
     loadOptions,
     send,
+    sendPlanning,
     retry,
     updateFilter,
     clearFilters,

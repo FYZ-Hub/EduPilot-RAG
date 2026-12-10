@@ -64,6 +64,7 @@ if ($Profile -eq 'semantic_api') {
     --output-dir /app/eval-run `
     --work-dir /app/eval-run/data `
     --ground-truth /app/demo/ground_truth.jsonl `
+    --provider-diagnostics `
     --run-id $RunId
 } else {
   $mount = "${runRoot}:/app/eval-run"

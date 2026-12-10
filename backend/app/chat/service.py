@@ -65,6 +65,7 @@ from app.llm.prompts import (
     REWRITE_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     build_answer_user,
+    build_code_glossary,
     build_rewrite_user,
     format_evidence_metadata,
 )
@@ -429,13 +430,21 @@ class ChatStreamRunner:
             else None
         )
 
+        prompt_evidence = self._prompt_evidence(results)
+        # 课程代码对照只从**本次证据**解析，供模型把「QM-CS201」写成「QM-CS201 数据结构」；
+        # 不新增证据、不改变编号集合与 10 条上限。
+        glossary = build_code_glossary(
+            self.turn.question,
+            [(index, item.chunk.text) for index, item in enumerate(results, start=1)],
+        )
         raw = await self._call_llm(
             SYSTEM_PROMPT,
             build_answer_user(
                 self.turn.question,
-                self._prompt_evidence(results),
+                prompt_evidence,
                 note,
                 conflict_indices=conflict.indices if conflict is not None else (),
+                glossary=glossary,
             ),
         )
         completion = parse_grounded_completion(
