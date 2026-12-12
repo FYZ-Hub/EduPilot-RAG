@@ -780,3 +780,174 @@ describe('academic store selection restore', () => {
     expect(resolution.recordSetId).toBe('rs-1')
   })
 })
+
+describe('academic store report snapshot', () => {
+  interface DeferredPlan {
+    promise: Promise<PlanningResult>
+    resolve: (value: PlanningResult) => void
+  }
+
+  function deferredPlan(): DeferredPlan {
+    let resolve!: (value: PlanningResult) => void
+    const promise = new Promise<PlanningResult>((done) => {
+      resolve = done
+    })
+    return { promise, resolve }
+  }
+
+  it('creates a snapshot for the accepted result with both source archives', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(optionsPayload(['rs-1'], ['ru-1']))
+    const store = mountStore()
+    await store.loadOptions()
+
+    const payload = planPayload()
+    mocks.calculateAcademicPlan.mockResolvedValue(payload)
+    await store.calculate()
+
+    const snapshot = store.reportSnapshot
+    expect(snapshot).not.toBeNull()
+    expect(snapshot!.result).toEqual(payload)
+    expect(snapshot!.result).not.toBe(payload)
+    expect(snapshot!.record.id).toBe('rs-1')
+    expect(snapshot!.record.name).toBe('课程记录 rs-1')
+    expect(snapshot!.record.source_doc_id).toBe('doc-rs-1')
+    expect(snapshot!.rule.id).toBe('ru-1')
+    expect(snapshot!.rule.rule_version).toBe('v-ru-1')
+    expect(snapshot!.rule.effective_from).toBe('2026-09-01')
+    expect(snapshot!.record.id).toBe(store.resultRecordSetId)
+    expect(snapshot!.rule.id).toBe(store.resultRuleSetId)
+    expect(Number.isNaN(Date.parse(snapshot!.receivedAt))).toBe(false)
+  })
+
+  it('captures source metadata before awaiting the request and ignores in-place changes', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(optionsPayload(['rs-1'], ['ru-1']))
+    const store = mountStore()
+    await store.loadOptions()
+
+    const pending = deferredPlan()
+    mocks.calculateAcademicPlan.mockReturnValue(pending.promise)
+    const calculation = store.calculate()
+    await settleUntil(() => store.calculating)
+
+    // 请求仍在途：直接原地修改 options 里的同一个对象，模拟刷新/编辑污染。
+    store.options!.record_sets[0].name = '请求期间被改名的记录'
+    store.options!.rule_sets[0].rule_version = 'v-dirty'
+    store.options!.rule_sets[0].major = '被改专业'
+
+    pending.resolve(planPayload())
+    await calculation
+
+    expect(store.reportSnapshot).not.toBeNull()
+    expect(store.reportSnapshot!.record.name).toBe('课程记录 rs-1')
+    expect(store.reportSnapshot!.rule.rule_version).toBe('v-ru-1')
+    expect(store.reportSnapshot!.rule.major).toBe('计算机科学与技术')
+  })
+
+  it('keeps the snapshot immutable after later options and result mutations', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(optionsPayload(['rs-1'], ['ru-1']))
+    const store = mountStore()
+    await store.loadOptions()
+
+    const payload = planPayload()
+    mocks.calculateAcademicPlan.mockResolvedValue(payload)
+    await store.calculate()
+
+    expect(store.reportSnapshot).not.toBeNull()
+    store.options!.record_sets[0].name = '刷新后的新名字'
+    store.options!.rule_sets[0].rule_version = 'v-next'
+    payload.required_credits = 999
+
+    expect(store.reportSnapshot!.record.name).toBe('课程记录 rs-1')
+    expect(store.reportSnapshot!.rule.rule_version).toBe('v-ru-1')
+    expect(store.reportSnapshot!.result.required_credits).toBe(155)
+  })
+
+  it('does not let a stale response overwrite the previous snapshot', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(optionsPayload(['rs-1', 'rs-2'], ['ru-1']))
+    const store = mountStore()
+    await store.loadOptions()
+    store.selectRecordSet('rs-1')
+
+    const first = planPayload({ required_credits: 155 })
+    mocks.calculateAcademicPlan.mockResolvedValueOnce(first)
+    await store.calculate()
+    const accepted = store.reportSnapshot
+    expect(accepted).not.toBeNull()
+
+    store.selectRecordSet('rs-2')
+    const pending = deferredPlan()
+    mocks.calculateAcademicPlan.mockReturnValueOnce(pending.promise)
+    const stale = store.calculate()
+    await settleUntil(() => store.calculating)
+
+    // 响应返回前又切回 rs-1：本次请求属于 rs-2，不得写入结果或快照。
+    store.selectRecordSet('rs-1')
+    pending.resolve(planPayload({ required_credits: 999 }))
+    await stale
+
+    expect(store.reportSnapshot).toBe(accepted)
+    expect(store.reportSnapshot!.result.required_credits).toBe(155)
+    expect(store.result!.required_credits).toBe(155)
+  })
+
+  it('keeps the previous snapshot when recalculation fails', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(optionsPayload(['rs-1'], ['ru-1']))
+    const store = mountStore()
+    await store.loadOptions()
+
+    mocks.calculateAcademicPlan.mockResolvedValueOnce(planPayload())
+    await store.calculate()
+    const accepted = store.reportSnapshot
+
+    mocks.calculateAcademicPlan.mockRejectedValueOnce(
+      new ApiError('规则集合不可用', {
+        kind: 'http',
+        status: 409,
+        code: 'ACADEMIC_RULE_SET_UNAVAILABLE',
+        requestId: 'req-plan-report',
+      }),
+    )
+    await store.calculate()
+
+    expect(store.resultNotUpdated).toBe(true)
+    expect(store.reportSnapshot).toBe(accepted)
+    expect(store.reportSnapshot!.result.required_credits).toBe(155)
+  })
+
+  it('keeps the previous snapshot when the in-flight recalculation is cancelled', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(optionsPayload(['rs-1'], ['ru-1']))
+    const store = mountStore()
+    await store.loadOptions()
+
+    mocks.calculateAcademicPlan.mockResolvedValueOnce(planPayload())
+    await store.calculate()
+    const accepted = store.reportSnapshot
+
+    const pending = deferredPlan()
+    mocks.calculateAcademicPlan.mockReturnValueOnce(pending.promise)
+    const calculation = store.calculate()
+    await settleUntil(() => store.calculating)
+    store.cancel()
+    pending.resolve(planPayload({ required_credits: 999 }))
+    await calculation
+
+    expect(store.reportSnapshot).toBe(accepted)
+    expect(store.reportSnapshot!.result.required_credits).toBe(155)
+  })
+
+  it('still shows the result but creates no snapshot when source metadata is missing', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(optionsPayload(['rs-1'], ['ru-1']))
+    const store = mountStore()
+    await store.loadOptions()
+
+    // 选择了一个不在当前 options 里的 ID：计算本身可成功，但来源元信息缺失。
+    store.selectedRecordSetId = 'rs-ghost'
+    store.selectedRuleSetId = 'ru-1'
+    mocks.calculateAcademicPlan.mockResolvedValue(planPayload())
+    await store.calculate()
+
+    expect(store.result).not.toBeNull()
+    expect(store.resultRecordSetId).toBe('rs-ghost')
+    expect(store.reportSnapshot).toBeNull()
+  })
+})

@@ -13,6 +13,11 @@ import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 
 import type { PlanningEvidence } from '@/api/academic'
 import { readSelectionQuery, resolvePlanResultContext } from '@/domain/academic'
+import {
+  buildReportFileName,
+  downloadHtmlFile,
+  renderPlanningReportHtml,
+} from '@/domain/planningReport'
 import ErrorAlert from '@/components/common/ErrorAlert.vue'
 import SourceDrawer from '@/components/common/SourceDrawer.vue'
 import AcademicImportDialog from '@/components/academic/AcademicImportDialog.vue'
@@ -81,6 +86,46 @@ const conflictWarnings = computed(() => academic.result?.conflict_warnings ?? []
 const evidence = computed(() => academic.result?.evidence ?? [])
 /** 成功结果（可能为 null）；模板中只通过它读取 ``PlanningResult`` 字段。 */
 const result = computed(() => academic.result)
+const exportError = ref<string | null>(null)
+
+/**
+ * 导出报告的门控：只有「成功结果 + 快照 + 选择一致 + 结果未过期」同时成立才可导出。
+ * 返回 ``null`` 表示可导出，否则给出简短原因。 */
+const exportBlockedReason = computed<string | null>(() => {
+  if (academic.calculating) {
+    return '正在计算，完成后可导出。'
+  }
+  if (academic.optionsLoading) {
+    return '正在刷新可选数据，稍后可导出。'
+  }
+  if (academic.resultNotUpdated) {
+    return '当前结果未更新，导出已禁用。'
+  }
+  if (!resultContext.value.resolvable) {
+    return '结果来源已失效，导出已禁用。'
+  }
+  const snapshot = academic.reportSnapshot
+  if (snapshot === null) {
+    return '缺少本次结果的档案信息，暂不能导出。'
+  }
+  if (
+    snapshot.record.id !== academic.resultRecordSetId ||
+    snapshot.rule.id !== academic.resultRuleSetId
+  ) {
+    return '报告快照与当前结果不一致，导出已禁用。'
+  }
+  if (
+    academic.selectedRecordSetId !== academic.resultRecordSetId ||
+    academic.selectedRuleSetId !== academic.resultRuleSetId
+  ) {
+    return '当前选择与结果不一致，请重新计算后再导出。'
+  }
+  return null
+})
+
+const canExportReport = computed(
+  () => result.value !== null && exportBlockedReason.value === null,
+)
 
 const importDisabledReason = computed(() => {
   if (backendDown.value) {
@@ -180,6 +225,22 @@ function onFocusEvidence(chunkId: string): void {
   focusedChunkId.value = chunkId
   if (!isWide.value) {
     evidenceOpen.value = true
+  }
+}
+
+/** 仅使用已接受的快照生成并下载 HTML；不重新计算、不发请求、不调用模型。 */
+function onExportReport(): void {
+  exportError.value = null
+  const snapshot = academic.reportSnapshot
+  if (snapshot === null || exportBlockedReason.value !== null) {
+    return
+  }
+  try {
+    const exportedAt = new Date()
+    const html = renderPlanningReportHtml(snapshot, exportedAt)
+    downloadHtmlFile(html, buildReportFileName(exportedAt))
+  } catch {
+    exportError.value = '报告下载失败，请重试；当前结果与选择不会丢失。'
   }
 }
 
@@ -377,6 +438,28 @@ function onMediaChange(event: MediaQueryListEvent): void {
         <h2 class="ep-planning__task-title">计算结果</h2>
         <span class="ep-planning__task-step">第 2 步</span>
       </header>
+
+      <div class="ep-planning__export">
+        <ElButton
+          class="ep-planning__export-button"
+          data-testid="planning-export"
+          :disabled="!canExportReport"
+          @click="onExportReport"
+        >
+          导出核对报告
+        </ElButton>
+        <p class="ep-planning__export-hint">下载 HTML 报告，可通过浏览器打印或另存为 PDF。</p>
+        <p
+          v-if="!canExportReport && exportBlockedReason"
+          class="ep-planning__export-blocked"
+          data-testid="planning-export-blocked"
+        >
+          {{ exportBlockedReason }}
+        </p>
+        <p v-if="exportError" class="ep-planning__export-error" role="alert">
+          {{ exportError }}
+        </p>
+      </div>
 
       <header class="ep-planning__result-context" aria-label="结果来源">
         <p class="ep-planning__result-record">
@@ -637,6 +720,49 @@ function onMediaChange(event: MediaQueryListEvent): void {
   align-items: center;
   justify-content: space-between;
   gap: var(--ep-space-3);
+}
+
+/* 导出入口：与标题同区块，按钮 + 一句说明 + 禁用原因 */
+.ep-planning__export {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ep-space-2) var(--ep-space-3);
+  margin-top: calc(-1 * var(--ep-space-2));
+}
+
+.ep-planning__export-button {
+  flex-shrink: 0;
+}
+
+.ep-planning__export-hint {
+  margin: 0;
+  color: var(--ep-color-text-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ep-planning__export-blocked {
+  margin: 0;
+  color: var(--ep-color-warning);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ep-planning__export-error {
+  margin: 0;
+  color: var(--ep-color-danger);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+@media (max-width: 767px) {
+  .ep-planning__export {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--ep-space-1);
+    margin-top: 0;
+  }
 }
 
 /* 计算前空态：只给步骤，不展示任何数字 */

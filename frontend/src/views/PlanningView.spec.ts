@@ -641,3 +641,182 @@ describe('PlanningView url synchronisation', () => {
     expect(mocks.fetchAcademicOptions.mock.calls.length).toBe(calls)
   })
 })
+
+describe('PlanningView report export', () => {
+  let createObjectURL: ReturnType<typeof vi.fn>
+  let revokeObjectURL: ReturnType<typeof vi.fn>
+  let downloadedName: string | null
+
+  beforeEach(() => {
+    downloadedName = null
+    createObjectURL = vi.fn(() => 'blob:planning-report')
+    revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: createObjectURL,
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURL,
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloadedName = this.download
+    })
+  })
+
+  async function mountWithResult(
+    payload: PlanningResult = plan(),
+  ): Promise<{ wrapper: VueWrapper; router: Router }> {
+    mocks.fetchAcademicOptions.mockResolvedValue(options(['rs-1', 'rs-2'], ['ru-1', 'ru-2']))
+    const mounted = await mountView({ record_set_id: 'rs-1', rule_set_id: 'ru-1' })
+    mocks.calculateAcademicPlan.mockResolvedValueOnce(payload)
+    await buttonByText(mounted.wrapper, '开始计算')!.trigger('click')
+    await flushPromises()
+    return mounted
+  }
+
+  it('shows an enabled export button with the fixed hint after a successful result', async () => {
+    const { wrapper } = await mountWithResult()
+
+    const exportButton = wrapper.find('[data-testid="planning-export"]')
+    expect(exportButton.exists()).toBe(true)
+    expect(exportButton.text()).toContain('导出核对报告')
+    expect(exportButton.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('下载 HTML 报告，可通过浏览器打印或另存为 PDF。')
+    expect(wrapper.find('[data-testid="planning-export-blocked"]').exists()).toBe(false)
+  })
+
+  it('downloads an HTML report without recalculating or making any further request', async () => {
+    const { wrapper } = await mountWithResult(
+      plan({
+        missing_required_courses: [
+          {
+            course_code: 'CS401',
+            course_name: '毕业设计',
+            credits: 8.0,
+            category: '专业必修',
+            evidence_chunk_ids: ['chunk-1'],
+          },
+        ],
+        evidence: [
+          {
+            chunk_id: 'chunk-1',
+            doc_id: 'doc-rule-1',
+            file_name: '培养方案.pdf',
+            document_version: '2026.1',
+            effective_from: '2026-09-01',
+            page_number: 3,
+            sheet_name: null,
+            row_start: null,
+            row_end: null,
+            section_title: '课程设置',
+            quote: '毕业设计为必修课。',
+          },
+        ],
+      }),
+    )
+    const optionCalls = mocks.fetchAcademicOptions.mock.calls.length
+    const planCalls = mocks.calculateAcademicPlan.mock.calls.length
+    const healthCalls = mocks.fetchHealth.mock.calls.length
+
+    await wrapper.find('[data-testid="planning-export"]').trigger('click')
+    await flushPromises()
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    const blob = createObjectURL.mock.calls[0][0] as Blob
+    expect(blob.type).toBe('text/html;charset=utf-8')
+    // jsdom 的 Blob 没有 text()，用 FileReader 读取真实内容。
+    const html = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(blob)
+    })
+    expect(html).toContain('EduPilot RAG 学业核对报告')
+    expect(html).toContain('155.0')
+    expect(html).toContain('CS401')
+    expect(html).toContain('毕业设计')
+    expect(html).toContain('培养方案.pdf')
+    expect(html).toContain('毕业设计为必修课。')
+    expect(html).toContain('规则引擎计算')
+    expect(downloadedName).toMatch(/^EduPilot-学业核对报告-\d{8}-\d{6}\.html$/)
+
+    // 导出不重新计算、不刷新选项、不探测健康状态。
+    expect(mocks.calculateAcademicPlan.mock.calls.length).toBe(planCalls)
+    expect(mocks.fetchAcademicOptions.mock.calls.length).toBe(optionCalls)
+    expect(mocks.fetchHealth.mock.calls.length).toBe(healthCalls)
+  })
+
+  it('blocks export when the current selection no longer owns the result', async () => {
+    const { wrapper } = await mountWithResult()
+
+    await wrapper.find('.ep-selection__rule').setValue('ru-2')
+    await flushPromises()
+
+    const exportButton = wrapper.find('[data-testid="planning-export"]')
+    expect(exportButton.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="planning-export-blocked"]').text()).toContain(
+      '当前结果未更新，导出已禁用。',
+    )
+
+    await exportButton.trigger('click')
+    await flushPromises()
+    expect(createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('blocks export when a recalculation fails but keeps the previous result visible', async () => {
+    const { wrapper } = await mountWithResult()
+
+    mocks.calculateAcademicPlan.mockRejectedValueOnce(
+      new ApiError('规则集合不可用', {
+        kind: 'http',
+        status: 409,
+        code: 'ACADEMIC_RULE_SET_UNAVAILABLE',
+        requestId: 'req-view-report',
+      }),
+    )
+    await buttonByText(wrapper, '开始计算')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('本次计算失败，当前结果未更新')
+    expect(wrapper.find('[data-testid="planning-export"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="planning-export-blocked"]').text()).toContain(
+      '当前结果未更新，导出已禁用。',
+    )
+    expect(createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('shows a non-destructive error when the download itself fails', async () => {
+    const { wrapper } = await mountWithResult(
+      plan({
+        missing_required_courses: [
+          {
+            course_code: 'CS401',
+            course_name: '毕业设计',
+            credits: 8.0,
+            category: '专业必修',
+            evidence_chunk_ids: [],
+          },
+        ],
+      }),
+    )
+
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {
+      throw new Error('download blocked')
+    })
+
+    await wrapper.find('[data-testid="planning-export"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.ep-planning__export-error').text()).toContain(
+      '报告下载失败，请重试；当前结果与选择不会丢失。',
+    )
+    // 结果仍在，按钮仍可用，用户可以重试。
+    expect(wrapper.find('[data-testid="planning-export"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).toContain('毕业设计')
+  })
+})

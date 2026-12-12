@@ -24,10 +24,13 @@ test.describe.configure({ mode: 'serial' })
 
 const RECORD_FILE = '14-课程记录-匿名学生B.xlsx'
 const RULE_FILE = '02-培养方案-计算机科学与技术-2026修订版.pdf'
+// 场景 1 的普通问答态前置：一份与学业导入无关的虚构课程大纲，仅用于让知识库出现可检索文档。
+const OUTLINE_FILE = '03-课程大纲-QM-CS201-数据结构.docx'
 const NOLLM_API = process.env.E2E_NOLLM_API_BASE ?? 'http://backend-nollm:8000/api'
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const PDF_MIME = 'application/pdf'
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const PLANNING_QUESTION = '请根据我选择的课程记录和培养方案，计算学分缺口，并给出每一条结论的依据。'
 
 interface PlanPayload {
@@ -68,6 +71,44 @@ async function importThroughApi(
   })
   expect(response.status(), await response.text()).toBe(200)
   return ((await response.json()) as { id: string }).id
+}
+
+/**
+ * 场景1 的正常问答态前置：自己上传一份虚构普通课程大纲（与学业导入无关），
+ * 轮询真实文档状态至可检索，并核验健康接口的 chat 能力，不依赖 stage8 或 demo seed。
+ */
+async function ensureChatReady(page: Page): Promise<void> {
+  const upload = await page.request.post(`${API_BASE}/documents`, {
+    multipart: {
+      file: {
+        name: OUTLINE_FILE,
+        mimeType: DOCX_MIME,
+        buffer: readFileSync(corpusFile(OUTLINE_FILE)),
+      },
+    },
+  })
+  expect([200, 202], await upload.text()).toContain(upload.status())
+  const { document_id: documentId } = (await upload.json()) as { document_id: string }
+  expect(documentId).toBeTruthy()
+
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(`${API_BASE}/documents/${documentId}/status`)
+        if (!response.ok()) {
+          return `http-${response.status()}`
+        }
+        const status = (await response.json()) as { status: string; retrievable: boolean }
+        return `${status.status}:${String(status.retrievable)}`
+      },
+      { timeout: 120_000, message: '课程大纲上传后未在时限内变为可检索' },
+    )
+    .toBe('ready:true')
+
+  const health = await page.request.get(`${API_BASE}/health`)
+  expect(health.status(), await health.text()).toBe(200)
+  const payload = (await health.json()) as { capabilities: { chat: string } }
+  expect(payload.capabilities.chat, '健康接口未报告 chat 可用').toBe('ready')
 }
 
 /** 页面根元素不得出现横向溢出（允许 1px 的亚像素舍入）；溢出的元素会打印到测试日志。 */
@@ -143,6 +184,9 @@ test('场景1 聊天页显式规划：四数字与 /api/academic/plan 一致、�
   })
   expect(planResponse.status()).toBe(200)
   const plan = (await planResponse.json()) as PlanPayload
+
+  // 普通问答态的前置条件由本场景自己准备：仅 academic 导入不会产生可检索文档。
+  await ensureChatReady(page)
 
   await page.goto('/chat')
   const planning = page.getByTestId('chat-planning')

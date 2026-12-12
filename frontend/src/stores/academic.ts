@@ -32,6 +32,12 @@ import {
   type AcademicSelection,
   type AcademicSelectionInput,
 } from '@/domain/academic'
+import {
+  captureRecordSetOption,
+  captureRuleSetOption,
+  createPlanningReportSnapshot,
+  type PlanningReportSnapshot,
+} from '@/domain/planningReport'
 
 export const useAcademicStore = defineStore('academic', () => {
   const options = ref<AcademicOptions | null>(null)
@@ -50,6 +56,11 @@ export const useAcademicStore = defineStore('academic', () => {
   const calculating = ref(false)
   const calculationError = ref<ApiError | null>(null)
   const resultNotUpdated = ref(false)
+  /**
+   * 最近一次「被接受的成功结果」的报告快照；失败、取消或过期响应都不会创建或覆盖它。
+   * 快照内的数据与元信息都是当时的独立副本，后续 options 刷新不影响它。
+   */
+  const reportSnapshot = ref<PlanningReportSnapshot | null>(null)
 
   const importingRecords = ref(false)
   const importingRules = ref(false)
@@ -291,6 +302,15 @@ export const useAcademicStore = defineStore('academic', () => {
     planController = controller
     calculating.value = true
 
+    // 在发请求前固定本次来源元信息的独立副本：之后 options 刷新、数组替换或对象原地修改
+    // 都不得改变这次结果的归属名称与版本。
+    const recordMeta = captureRecordSetOption(
+      options.value?.record_sets.find((item) => item.id === recordSetId) ?? null,
+    )
+    const ruleMeta = captureRuleSetOption(
+      options.value?.rule_sets.find((item) => item.id === ruleSetId) ?? null,
+    )
+
     /** 旧响应（序号过期）或选择已改变时，一律不得覆盖当前状态。 */
     const responseStillApplies = (): boolean =>
       sequence === planSequence &&
@@ -310,6 +330,13 @@ export const useAcademicStore = defineStore('academic', () => {
       resultRuleSetId.value = ruleSetId
       resultNotUpdated.value = false
       calculationError.value = null
+      // 只在成功被接受后替换快照；元信息缺失时退化为「不可导出」，不影响计算与展示。
+      reportSnapshot.value = createPlanningReportSnapshot(
+        next,
+        recordMeta,
+        ruleMeta,
+        new Date().toISOString(),
+      )
     } catch (caught) {
       if (!responseStillApplies()) {
         return
@@ -345,6 +372,7 @@ export const useAcademicStore = defineStore('academic', () => {
     calculating,
     calculationError,
     resultNotUpdated,
+    reportSnapshot,
     importingRecords,
     importingRules,
     importRecordsError,
