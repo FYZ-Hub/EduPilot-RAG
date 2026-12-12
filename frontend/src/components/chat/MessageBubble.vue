@@ -4,31 +4,54 @@
  * （``基于知识库`` 或规则引擎计算的 ``规则引擎计算``），终止状态各自使用中性 / 警告 / 错误卡，
  * 不把拒答、停止或冲突渲染成红色错误。
  */
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 
 import { ApiError } from '@/api/client'
+import type { ChatCitation } from '@/api/chat'
 import type { ChatTurnMessage } from '@/stores/chat'
 import ErrorAlert from '@/components/common/ErrorAlert.vue'
 
+import EvidencePanel from './EvidencePanel.vue'
 import MessageContent from './MessageContent.vue'
 
 const props = withDefaults(
   defineProps<{
     message: ChatTurnMessage
     streaming?: boolean
-    activeCitationIndex?: number | null
     canRetry?: boolean
   }>(),
-  { streaming: false, activeCitationIndex: null, canRetry: false },
+  { streaming: false, canRetry: false },
 )
 
 const emit = defineEmits<{
   'select-citation': [index: number]
+  'open-source': [citation: ChatCitation]
   copy: []
   retry: []
   details: []
   'adjust-scope': []
 }>()
+
+const sourcesElement = ref<HTMLDetailsElement | null>(null)
+const activeCitationIndex = ref<number | null>(null)
+
+/** 引用高亮只在当前消息内生效：同一 citation_index 不会串到其他轮次的回答。 */
+function onSelectCitation(index: number): void {
+  activeCitationIndex.value = activeCitationIndex.value === index ? null : index
+  const details = sourcesElement.value
+  if (details && !details.open) {
+    details.open = true
+  }
+  void nextTick(() => {
+    const card = sourcesElement.value?.querySelector<HTMLElement>(
+      `[data-citation-index="${index}"]`,
+    )
+    if (card && typeof card.scrollIntoView === 'function') {
+      card.scrollIntoView({ block: 'nearest' })
+    }
+  })
+  emit('select-citation', index)
+}
 
 const isUser = computed(() => props.message.role === 'user')
 const hasContent = computed(() => props.message.content.trim().length > 0)
@@ -65,7 +88,7 @@ const messageError = computed(() =>
         :content="message.content"
         :citations="message.citations"
         :active-index="activeCitationIndex"
-        @select="emit('select-citation', $event)"
+        @select="onSelectCitation"
       />
 
       <span v-if="streaming" class="ep-msg__cursor" aria-hidden="true"></span>
@@ -157,6 +180,24 @@ const messageError = computed(() =>
         重试
       </ElButton>
     </div>
+
+    <details
+      v-if="!isUser && message.citations.length > 0"
+      ref="sourcesElement"
+      class="ep-msg__sources"
+      data-testid="message-sources"
+    >
+      <summary class="ep-msg__sources-summary">
+        引用来源（{{ message.citations.length }}）
+      </summary>
+      <EvidencePanel
+        :citations="message.citations"
+        :selected-index="activeCitationIndex"
+        compact
+        @select="onSelectCitation"
+        @open-source="emit('open-source', $event)"
+      />
+    </details>
   </article>
 </template>
 
@@ -247,5 +288,46 @@ const messageError = computed(() =>
   display: flex;
   gap: var(--ep-space-2);
   flex-wrap: wrap;
+}
+
+.ep-msg__sources {
+  width: 100%;
+  margin-top: var(--ep-space-1);
+  border: 1px solid var(--ep-color-border);
+  border-radius: var(--ep-radius-card);
+  background: var(--ep-color-surface);
+}
+
+.ep-msg__sources-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ep-space-2);
+  min-height: 40px;
+  padding: 0 var(--ep-space-4);
+  cursor: pointer;
+  list-style: none;
+  color: var(--ep-color-text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ep-msg__sources-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ep-msg__sources-summary:focus-visible {
+  outline: 2px solid var(--ep-color-primary);
+  outline-offset: 2px;
+}
+
+.ep-msg__sources > :deep(.ep-evidence) {
+  padding: 0 var(--ep-space-4) var(--ep-space-4);
+  gap: var(--ep-space-2);
+}
+
+@media (max-width: 767px) {
+  .ep-msg__sources-summary {
+    min-height: 44px;
+  }
 }
 </style>

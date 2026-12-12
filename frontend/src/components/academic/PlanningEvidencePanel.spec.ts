@@ -25,6 +25,7 @@ function evidence(overrides: Partial<PlanningEvidence> = {}): PlanningEvidence {
 function mountPanel(props: {
   evidence: PlanningEvidence[]
   focusedChunkId?: string | null
+  focusNonce?: number
 }) {
   return mount(PlanningEvidencePanel, {
     props,
@@ -149,6 +150,24 @@ describe('PlanningEvidencePanel focus scrolling', () => {
     await flushPromises()
 
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
+  it('scrolls again when the same chunk is requested after its group was collapsed', async () => {
+    const wrapper = mountPanel({
+      evidence: [evidence(), evidence({ chunk_id: 'c-2' })],
+      focusedChunkId: 'c-1',
+    })
+    await flushPromises()
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+    const group = wrapper.find('details')
+    ;(group.element as HTMLDetailsElement).open = false
+
+    await wrapper.setProps({ focusNonce: 1 })
+    await flushPromises()
+
+    expect((group.element as HTMLDetailsElement).open).toBe(true)
+    expect(scrollIntoView).toHaveBeenCalledTimes(2)
   })
 
   it('never scrolls without a focused chunk id', async () => {

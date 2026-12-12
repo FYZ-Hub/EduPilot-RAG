@@ -41,6 +41,8 @@ export interface DocumentListItem {
   dataset_version: string | null
   status: DocumentStatus
   retrievable: boolean
+  /** 已就绪、仅用于学业规划证据的资料；不进入 RAG 流水线，也不参与轮询。 */
+  academic_ready: boolean
   activation_state: ActivationState | null
   current_stage: string | null
   chunk_count: number
@@ -62,6 +64,8 @@ export interface DocumentCounts {
   retrievable: number
   processing: number
   failed: number
+  /** 已就绪的学业证据资料数量；由服务端单独统计，前端不用 total-retrievable 猜测。 */
+  academic_ready: number
 }
 
 export interface DocumentListPayload {

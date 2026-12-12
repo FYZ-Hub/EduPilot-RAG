@@ -21,7 +21,7 @@ const healthPayload = {
 const documentsPayload = {
   items: [],
   total: 3,
-  counts: { ready: 2, retrievable: 2, processing: 1, failed: 0 },
+  counts: { ready: 2, retrievable: 2, processing: 1, failed: 0, academic_ready: 0 },
 }
 
 const demoStatusPayload = {

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 /**
  * 首页（UI_SPEC 第 8 节）。
  *
@@ -88,7 +88,10 @@ const libraryValue = computed(() =>
 
 const libraryNote = computed(() => {
   if (documents.loaded) {
-    return `共 ${documents.total} 份资料，其中 ${documents.retrievableCount} 份可检索`
+    const base = `共 ${documents.total} 份资料，其中 ${documents.retrievableCount} 份可检索`
+    return documents.academicReadyCount > 0
+      ? `${base}，${documents.academicReadyCount} 份学业资料已就绪（仅用于规划）`
+      : base
   }
   return documents.error ? '知识库概况暂不可用' : '正在读取知识库概况…'
 })
@@ -185,6 +188,11 @@ const connectionText = computed(() => health.connectionText)
         <div class="ep-home__stat">
           <dt>已就绪</dt>
           <dd v-if="documents.loaded">{{ documents.counts.ready }}</dd>
+          <dd v-else>—</dd>
+        </div>
+        <div class="ep-home__stat">
+          <dt>学业资料已就绪</dt>
+          <dd v-if="documents.loaded">{{ documents.counts.academic_ready }}</dd>
           <dd v-else>—</dd>
         </div>
         <div class="ep-home__stat">
@@ -457,7 +465,7 @@ const connectionText = computed(() => health.connectionText)
 
 .ep-home__stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--ep-space-4);
   margin: 0;
 }

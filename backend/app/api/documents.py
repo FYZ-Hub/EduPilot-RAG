@@ -63,8 +63,12 @@ def read_document(document_id: str, session: Session = Depends(get_session)) -> 
     document = service.get_document(session, document_id)
     counts = service.block_counts(session, [document.id])
     chunks = service.chunk_counts(session, [document.id])
+    academic_ready = document.id in service.academic_evidence_ready_ids(session, [document.id])
     return service.serialize_detail(
-        document, counts.get(document.id, 0), chunks.get(document.id, 0)
+        document,
+        counts.get(document.id, 0),
+        chunks.get(document.id, 0),
+        academic_ready=academic_ready,
     )
 
 
@@ -73,8 +77,12 @@ def read_document_status(document_id: str, session: Session = Depends(get_sessio
     document = service.get_document(session, document_id)
     counts = service.block_counts(session, [document.id])
     chunks = service.chunk_counts(session, [document.id])
+    academic_ready = document.id in service.academic_evidence_ready_ids(session, [document.id])
     return service.status_payload(
-        document, counts.get(document.id, 0), chunks.get(document.id, 0)
+        document,
+        counts.get(document.id, 0),
+        chunks.get(document.id, 0),
+        academic_ready=academic_ready,
     )
 
 

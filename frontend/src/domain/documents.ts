@@ -63,6 +63,23 @@ export function isDocumentProcessing(status: DocumentStatus): boolean {
   return ACTIVE_DOCUMENT_STATUSES.includes(status)
 }
 
+/** 学业证据资料：状态投影可能停在 ``queued``，但集合已就绪、无需再轮询。 */
+export function isAcademicEvidenceReady(
+  document: Pick<DocumentListItem, 'academic_ready'>,
+): boolean {
+  return document.academic_ready === true
+}
+
+/** 需要继续轮询/计入“处理中”的文档：学业证据资料即使 status 非终态也不计入。 */
+export function documentNeedsProcessing(document: DocumentListItem): boolean {
+  return !isAcademicEvidenceReady(document) && isDocumentProcessing(document.status)
+}
+
+/** 状态标签之外的说明；学业资料必须明确“仅用于规划，不参与问答检索”。 */
+export function documentStatusNote(document: Pick<DocumentListItem, 'academic_ready'>): string | null {
+  return isAcademicEvidenceReady(document) ? '仅用于规划，不参与问答检索。' : null
+}
+
 export function categoryLabel(value: string): string {
   return DOC_CATEGORY_LABELS[value] ?? value
 }
@@ -100,6 +117,9 @@ export function locatorLabel(locatorTypes: string[]): string {
  * ``retrievable=true`` 才显示“可检索”；candidate / inactive 分别展示待激活与已退役。
  */
 export function describeDocumentStatus(document: DocumentListItem): DocumentStatusDescriptor {
+  if (document.academic_ready) {
+    return { label: '学业资料已就绪', tone: 'success' }
+  }
   if (document.retrievable) {
     return { label: '可检索', tone: 'success' }
   }

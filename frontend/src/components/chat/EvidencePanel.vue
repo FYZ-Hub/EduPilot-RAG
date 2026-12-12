@@ -13,8 +13,9 @@ withDefaults(
   defineProps<{
     citations: ChatCitation[]
     selectedIndex?: number | null
+    compact?: boolean
   }>(),
-  { selectedIndex: null },
+  { selectedIndex: null, compact: false },
 )
 
 const emit = defineEmits<{
@@ -24,8 +25,8 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section class="ep-evidence" aria-label="来源证据">
-    <h2 class="ep-evidence__title">来源证据</h2>
+  <section class="ep-evidence" :class="{ 'ep-evidence--compact': compact }" aria-label="来源证据">
+    <h2 v-if="!compact" class="ep-evidence__title">来源证据</h2>
 
     <p v-if="citations.length === 0" class="ep-evidence__empty">
       点击回答中的引用查看原文
@@ -36,6 +37,8 @@ const emit = defineEmits<{
         v-for="citation in citations"
         :key="citation.citation_index"
         selectable
+        collapsible
+        :data-citation-index="citation.citation_index"
         :index="citation.citation_index"
         :chunk-id="citation.chunk_id"
         :selected="selectedIndex === citation.citation_index"
@@ -69,6 +72,18 @@ const emit = defineEmits<{
   font-size: 14px;
   font-weight: 600;
   color: var(--ep-color-text-secondary);
+}
+
+.ep-evidence--compact {
+  gap: var(--ep-space-2);
+}
+
+.ep-evidence--compact .ep-evidence__list {
+  gap: var(--ep-space-2);
+}
+
+.ep-evidence--compact :deep(.ep-evidence-card) {
+  padding: var(--ep-space-3);
 }
 
 .ep-evidence__empty {

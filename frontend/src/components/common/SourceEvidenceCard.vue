@@ -5,7 +5,12 @@
  * RAG 引用面板与学业规划计算证据**共用同一处**展示实现，保证两处不会漂移。
  * 只渲染调用方传入的真实字段；缺失字段不显示空标签；原文始终以文本节点输出，
  * 不解释 HTML、不生成链接。
+ *
+ * collapsible=true 时原文默认折叠，仅保留文件名、版本与定位；展开是纯展示开关，
+ * 不删除、不改写 quote 或定位。
  */
+import { ref, useId } from 'vue'
+
 withDefaults(
   defineProps<{
     index?: number | null
@@ -13,6 +18,7 @@ withDefaults(
     focused?: boolean
     selectable?: boolean
     selectLabel?: string
+    collapsible?: boolean
     chunkId?: string | null
     fileName: string
     documentVersion?: string | null
@@ -31,6 +37,7 @@ withDefaults(
     focused: false,
     selectable: false,
     selectLabel: '选择引用',
+    collapsible: false,
     chunkId: null,
     documentVersion: null,
     effectiveFrom: null,
@@ -44,6 +51,10 @@ withDefaults(
 )
 
 const emit = defineEmits<{ select: []; open: [] }>()
+
+const expanded = ref(false)
+// Vue 3.5 的 useId 按组件实例生成稳定唯一 ID：同页多张卡、多轮回答都不会重复。
+const quoteId = `ep-evidence-quote-${useId()}`
 
 function hasNumber(value: number | null): boolean {
   return value !== null && value !== undefined
@@ -125,7 +136,24 @@ function rowRange(
       </ElTag>
     </div>
 
-    <pre class="ep-evidence-card__quote">{{ quote }}</pre>
+    <ElButton
+      v-if="collapsible"
+      class="ep-evidence-card__toggle"
+      size="small"
+      text
+      type="primary"
+      :aria-expanded="expanded"
+      :aria-controls="quoteId"
+      @click="expanded = !expanded"
+    >
+      {{ expanded ? '收起原文' : '展开原文' }}
+    </ElButton>
+
+    <pre
+      v-show="!collapsible || expanded"
+      :id="quoteId"
+      class="ep-evidence-card__quote"
+    >{{ quote }}</pre>
 
     <ElButton
       class="ep-evidence-card__open"
@@ -260,19 +288,26 @@ function rowRange(
 }
 
 /* UI_SPEC 10：可点击目标桌面最小 40×40，移动端最小 44×44（显式声明，不靠行高撑大） */
-.ep-evidence-card__open {
+.ep-evidence-card__open,
+.ep-evidence-card__toggle {
   min-height: 40px;
   padding: 0 var(--ep-space-2);
 }
 
-.ep-evidence-card__open:focus-visible {
+.ep-evidence-card__toggle {
+  margin-top: var(--ep-space-2);
+}
+
+.ep-evidence-card__open:focus-visible,
+.ep-evidence-card__toggle:focus-visible {
   outline: 2px solid var(--ep-color-primary);
   outline-offset: 2px;
 }
 
 @media (max-width: 767px) {
   .ep-evidence-card__select,
-  .ep-evidence-card__open {
+  .ep-evidence-card__open,
+  .ep-evidence-card__toggle {
     min-height: 44px;
   }
 }

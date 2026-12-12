@@ -131,7 +131,7 @@ function documentsPayload(retrievable: number): DocumentListPayload {
   return {
     items: [],
     total: retrievable,
-    counts: { ready: retrievable, retrievable, processing: 0, failed: 0 },
+    counts: { ready: retrievable, retrievable, processing: 0, failed: 0, academic_ready: 0 },
   }
 }
 
@@ -518,6 +518,52 @@ describe('ChatView answering flow', () => {
 
     await wrapper.find('.ep-msg--assistant button.ep-citation').trigger('click')
     expect(cards[1].classes()).toContain('is-selected')
+    wrapper.unmount()
+  })
+
+  it('binds citations to their own assistant message and keeps quotes collapsed', async () => {
+    const secondDone = { ...donePayload, request_id: 'req-second' }
+    mocks.streamChat
+      .mockResolvedValueOnce(
+        responseOf([
+          frame('citation', citation({ citation_index: 1, file_name: '甲.pdf' })),
+          frame('token', { text: '第一轮 [1]' }),
+          frame('done', donePayload),
+        ]),
+      )
+      .mockResolvedValueOnce(
+        responseOf([
+          frame('citation', citation({ citation_index: 1, file_name: '乙.pdf' })),
+          frame('token', { text: '第二轮 [1]' }),
+          frame('done', secondDone),
+        ]),
+      )
+    const wrapper = await mountReady()
+
+    await ask(wrapper, '第一问')
+    await ask(wrapper, '第二问')
+
+    // 右侧常驻证据栏已移除，来源进入每条回答内部。
+    expect(wrapper.find('.ep-chat__aside').exists()).toBe(false)
+    const groups = wrapper.findAll('[data-testid="message-sources"]')
+    expect(groups).toHaveLength(2)
+    expect(groups[0]?.find('.ep-msg__sources-summary').text()).toBe('引用来源（1）')
+    expect(groups[1]?.find('.ep-msg__sources-summary').text()).toBe('引用来源（1）')
+    // 原文默认折叠，但定位与文件名仍在。
+    expect(groups[0]?.find('.ep-evidence-card__quote').isVisible()).toBe(false)
+    expect(groups[1]?.find('.ep-evidence-card').text()).toContain('乙.pdf')
+
+    // 点击第二轮正文引用，只突出第二轮的来源卡，不串到第一条回答。
+    const assistantMessages = wrapper.findAll('.ep-msg--assistant')
+    await assistantMessages[1]!.find('button.ep-citation').trigger('click')
+    expect(groups[1]?.find('.ep-evidence-card').classes()).toContain('is-selected')
+    expect(groups[0]?.find('.ep-evidence-card').classes()).not.toContain('is-selected')
+
+    // 展开当前来源区可看到原文，文本节点渲染不做 HTML 解释。
+    const details = groups[1]!.element as HTMLDetailsElement
+    expect(details.open).toBe(true)
+    await groups[1]!.findAll('button').find((node) => node.text().includes('展开原文'))!.trigger('click')
+    expect(groups[1]?.find('.ep-evidence-card__quote').text()).toContain('毕业总学分为 155.0 学分。')
     wrapper.unmount()
   })
 

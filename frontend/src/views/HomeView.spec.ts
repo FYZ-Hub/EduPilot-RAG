@@ -58,7 +58,7 @@ function loadedStores(stores: Stores, capabilities?: HealthResponse['capabilitie
   stores.documents.$patch({
     loaded: true,
     total: 15,
-    counts: { ready: 15, retrievable: 15, processing: 0, failed: 0 },
+    counts: { ready: 15, retrievable: 15, processing: 0, failed: 0, academic_ready: 2 },
   })
   stores.health.$patch({
     connection: 'connected',
@@ -107,12 +107,14 @@ describe('HomeView', () => {
     const { wrapper } = await mountHome((stores) => loadedStores(stores))
 
     const stats = wrapper.findAll('.ep-home__stat')
-    expect(stats).toHaveLength(4)
+    expect(stats).toHaveLength(5)
     expect(stats[0]?.text()).toContain('已就绪')
     expect(stats[0]?.text()).toContain('15')
-    expect(stats[3]?.text()).toContain('15 / 15')
+    expect(stats[1]?.text()).toContain('学业资料已就绪')
+    expect(stats[1]?.text()).toContain('2')
+    expect(stats[4]?.text()).toContain('15 / 15')
     expect(wrapper.find('.ep-home__overview-note').text()).toContain(
-      '共 15 份资料，其中 15 份可检索',
+      '共 15 份资料，其中 15 份可检索，2 份学业资料已就绪（仅用于规划）',
     )
     expect(wrapper.find('.ep-home__overview-connection').text()).toBe('后端已连接')
   })
@@ -130,6 +132,7 @@ describe('HomeView', () => {
     expect(note.text()).toContain('知识库概况暂不可用')
     expect(note.text()).not.toMatch(/\d+\s*\/\s*\d+/)
     expect(wrapper.findAll('.ep-home__stat dd').map((value) => value.text())).toEqual([
+      '—',
       '—',
       '—',
       '—',

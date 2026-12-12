@@ -31,6 +31,7 @@ function item(overrides: Partial<DocumentListItem> = {}): DocumentListItem {
     dataset_version: '2026.1',
     status: 'ready',
     retrievable: true,
+    academic_ready: false,
     activation_state: 'active',
     current_stage: 'completed',
     chunk_count: 4,
@@ -47,7 +48,7 @@ function payload(overrides: Partial<DocumentListPayload> = {}): DocumentListPayl
   return {
     items: [],
     total: 0,
-    counts: { ready: 0, retrievable: 0, processing: 0, failed: 0 },
+    counts: { ready: 0, retrievable: 0, processing: 0, failed: 0, academic_ready: 0 },
     ...overrides,
   }
 }
@@ -70,7 +71,7 @@ describe('documents store', () => {
       payload({
         items: [item({ id: 'a', retrievable: true }), item({ id: 'b', retrievable: false })],
         total: 2,
-        counts: { ready: 7, retrievable: 1, processing: 3, failed: 2 },
+        counts: { ready: 7, retrievable: 1, processing: 3, failed: 2, academic_ready: 0 },
       }),
     )
 
@@ -104,7 +105,7 @@ describe('documents store', () => {
       payload({
         items: [item({ id: 'upload-1', source_type: 'upload', status: 'embedding' })],
         total: 1,
-        counts: { ready: 0, retrievable: 0, processing: 1, failed: 0 },
+        counts: { ready: 0, retrievable: 0, processing: 1, failed: 0, academic_ready: 0 },
       }),
     )
     mocks.getDocumentStatus.mockResolvedValue(
@@ -132,7 +133,7 @@ describe('documents store', () => {
       payload({
         items: [item({ id: 'upload-1', source_type: 'upload', status: 'parsing' })],
         total: 1,
-        counts: { ready: 0, retrievable: 0, processing: 1, failed: 0 },
+        counts: { ready: 0, retrievable: 0, processing: 1, failed: 0, academic_ready: 0 },
       }),
     )
     mocks.getDocumentStatus.mockResolvedValue(
@@ -148,6 +149,115 @@ describe('documents store', () => {
     expect(mocks.listDocuments).toHaveBeenCalledTimes(2) // 终态后重新对齐权威统计
 
     await vi.advanceTimersByTimeAsync(10000)
+    expect(mocks.getDocumentStatus).toHaveBeenCalledTimes(1)
+
+    store.stop()
+  })
+
+  it('does not poll a queued document that is already an academic evidence source', async () => {
+    mocks.listDocuments.mockResolvedValue(
+      payload({
+        items: [
+          item({
+            id: 'academic-1',
+            source_type: 'upload',
+            status: 'queued',
+            retrievable: false,
+            academic_ready: true,
+          }),
+        ],
+        total: 1,
+        counts: { ready: 0, retrievable: 0, processing: 0, failed: 0, academic_ready: 1 },
+      }),
+    )
+
+    const store = useDocumentsStore()
+    await store.load({ force: true })
+    expect(store.processingUploadIds).toEqual([])
+    expect(store.hasProcessing).toBe(false)
+
+    store.startStatusPolling()
+    await vi.advanceTimersByTimeAsync(10000)
+
+    expect(mocks.getDocumentStatus).not.toHaveBeenCalled()
+    store.stop()
+  })
+
+  it('polls only the genuinely processing uploads in a mixed list', async () => {
+    mocks.listDocuments.mockResolvedValue(
+      payload({
+        items: [
+          item({
+            id: 'academic-1',
+            source_type: 'upload',
+            status: 'queued',
+            retrievable: false,
+            academic_ready: true,
+          }),
+          item({ id: 'upload-1', source_type: 'upload', status: 'parsing' }),
+        ],
+        total: 2,
+        counts: { ready: 0, retrievable: 0, processing: 1, failed: 0, academic_ready: 1 },
+      }),
+    )
+    mocks.getDocumentStatus.mockResolvedValue(
+      item({ id: 'upload-1', source_type: 'upload', status: 'parsing' }),
+    )
+
+    const store = useDocumentsStore()
+    await store.load({ force: true })
+    store.startStatusPolling()
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(mocks.getDocumentStatus).toHaveBeenCalledTimes(1)
+    expect(mocks.getDocumentStatus).toHaveBeenCalledWith('upload-1', expect.any(AbortSignal))
+
+    store.stop()
+  })
+
+  it('stops polling and refreshes counts when the server marks the upload as academic_ready', async () => {
+    const initial = payload({
+      items: [item({ id: 'upload-1', source_type: 'upload', status: 'queued' })],
+      total: 1,
+      counts: { ready: 0, retrievable: 0, processing: 1, failed: 0, academic_ready: 0 },
+    })
+    const refreshed = payload({
+      items: [
+        item({
+          id: 'upload-1',
+          source_type: 'upload',
+          status: 'queued',
+          retrievable: false,
+          academic_ready: true,
+        }),
+      ],
+      total: 1,
+      counts: { ready: 0, retrievable: 0, processing: 0, failed: 0, academic_ready: 1 },
+    })
+    mocks.listDocuments.mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed)
+    mocks.getDocumentStatus.mockResolvedValue(
+      item({
+        id: 'upload-1',
+        source_type: 'upload',
+        status: 'queued',
+        retrievable: false,
+        academic_ready: true,
+      }),
+    )
+
+    const store = useDocumentsStore()
+    await store.load({ force: true })
+    expect(store.counts).toMatchObject({ processing: 1, academic_ready: 0 })
+    store.startStatusPolling()
+    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(mocks.getDocumentStatus).toHaveBeenCalledTimes(1)
+    expect(mocks.listDocuments).toHaveBeenCalledTimes(2)
+    expect(store.counts).toMatchObject({ processing: 0, academic_ready: 1 })
+    expect(store.processingUploadIds).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(12000)
     expect(mocks.getDocumentStatus).toHaveBeenCalledTimes(1)
 
     store.stop()

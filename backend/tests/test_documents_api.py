@@ -9,7 +9,13 @@ from sqlalchemy import func, select, text
 
 from tests.conftest import demo_file, upload_file, upload_bytes
 from app import constants
-from app.models import Document, DocumentBlock, DocumentChunk, DocumentPipelineState
+from app.models import (
+    AcademicRecordSet,
+    Document,
+    DocumentBlock,
+    DocumentChunk,
+    DocumentPipelineState,
+)
 
 
 def _run_demo_job(context, worker) -> str:
@@ -49,6 +55,181 @@ def test_list_and_detail_after_demo_ingestion(client: TestClient, worker, contex
     assert len(detail["checksum"]) == 64
     assert detail["dataset_version"] == "2026.1"
     assert "storage_path" not in detail
+
+
+def test_academic_evidence_documents_are_ready_without_rag_processing(
+    client: TestClient, context
+) -> None:
+    """学业资料已可计算，但从未进入向量/FTS 流水线，不应被算成“处理中”。"""
+    from tests.conftest import demo_file as _demo_file
+
+    with open(_demo_file("13-课程记录-匿名学生A"), "rb") as handle:
+        records = client.post(
+            "/api/academic/records/import",
+            files={
+                "file": (
+                    Path(handle.name).name,
+                    handle,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert records.status_code == 200, records.text
+    with open(_demo_file("01-培养方案"), "rb") as handle:
+        rules = client.post(
+            "/api/academic/rules/import",
+            files={"file": (Path(handle.name).name, handle, "application/pdf")},
+        )
+    assert rules.status_code == 200, rules.text
+
+    listing = client.get("/api/documents").json()
+    assert listing["total"] == 2
+    assert listing["counts"]["academic_ready"] == 2
+    assert listing["counts"]["processing"] == 0
+    assert listing["counts"]["retrievable"] == 0
+    assert listing["counts"]["ready"] == 0
+
+    for item in listing["items"]:
+        assert item["academic_ready"] is True
+        # 只加展示分类，不改存储状态，也不冒充 RAG 已完成。
+        assert item["status"] == constants.STATUS_QUEUED
+        assert item["retrievable"] is False
+        assert item["current_stage"] is None
+        status = client.get(f"/api/documents/{item['id']}/status").json()
+        assert status["academic_ready"] is True
+        detail = client.get(f"/api/documents/{item['id']}").json()
+        assert detail["academic_ready"] is True
+        assert status["status"] == detail["status"] == item["status"]
+        assert status["retrievable"] == detail["retrievable"] == item["retrievable"]
+
+
+def test_regular_queued_upload_still_counts_as_processing(client: TestClient) -> None:
+    upload_file(client, demo_file("11-课表"))
+
+    listing = client.get("/api/documents").json()
+    assert listing["total"] == 1
+    assert listing["counts"]["academic_ready"] == 0
+    assert listing["counts"]["processing"] == 1
+    assert listing["items"][0]["academic_ready"] is False
+
+
+def test_failed_academic_set_does_not_hide_a_real_pending_document(
+    client: TestClient, context
+) -> None:
+    """关联集合未就绪时退回原处理逻辑，不能借“学业资料”掩盖真实待处理。"""
+    from tests.conftest import demo_file as _demo_file
+
+    with open(_demo_file("13-课程记录-匿名学生A"), "rb") as handle:
+        records = client.post(
+            "/api/academic/records/import",
+            files={
+                "file": (
+                    Path(handle.name).name,
+                    handle,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert records.status_code == 200
+    set_id = records.json()["id"]
+    with context.session_factory() as session:
+        record_set = session.get(AcademicRecordSet, set_id)
+        assert record_set is not None
+        record_set.status = constants.STATUS_FAILED
+        session.commit()
+
+    listing = client.get("/api/documents").json()
+    assert listing["counts"]["academic_ready"] == 0
+    assert listing["counts"]["processing"] == 1
+
+
+def test_academic_source_with_pipeline_state_is_still_real_processing(
+    client: TestClient, context
+) -> None:
+    """文档一旦拥有真实流水线检查点，就必须继续按处理中文档统计，不能按学业资料排除。"""
+    from tests.conftest import demo_file as _demo_file
+
+    with open(_demo_file("13-课程记录-匿名学生A"), "rb") as handle:
+        records = client.post(
+            "/api/academic/records/import",
+            files={
+                "file": (
+                    Path(handle.name).name,
+                    handle,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert records.status_code == 200, records.text
+    doc_id = client.get("/api/documents").json()["items"][0]["id"]
+
+    with context.session_factory() as session:
+        document = session.get(Document, doc_id)
+        assert document is not None
+        session.add(
+            DocumentPipelineState(
+                doc_id=doc_id,
+                source_type=document.source_type,
+                source_key=document.source_key,
+                file_sha256=document.sha256,
+                last_completed_stage=constants.STAGE_NONE,
+            )
+        )
+        session.commit()
+
+    listing = client.get("/api/documents").json()
+    assert listing["counts"]["academic_ready"] == 0
+    assert listing["counts"]["processing"] == 1
+    assert listing["items"][0]["academic_ready"] is False
+    status = client.get(f"/api/documents/{doc_id}/status").json()
+    assert status["academic_ready"] is False
+
+
+def test_duplicate_academic_links_count_once_and_deletion_drops_stats(
+    client: TestClient, context
+) -> None:
+    """同一个来源文档被多个集合引用时只算一份；删除来源后统计立即回落。"""
+    from tests.conftest import demo_file as _demo_file
+
+    with open(_demo_file("13-课程记录-匿名学生A"), "rb") as handle:
+        records = client.post(
+            "/api/academic/records/import",
+            files={
+                "file": (
+                    Path(handle.name).name,
+                    handle,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert records.status_code == 200
+    set_id = records.json()["id"]
+    with context.session_factory() as session:
+        record_set = session.get(AcademicRecordSet, set_id)
+        assert record_set is not None
+        session.add(
+            AcademicRecordSet(
+                source_type="upload",
+                source_key="duplicate-link",
+                status=constants.STATUS_READY,
+                display_name="重复关联（测试）",
+                content_hash="d" * 64,
+                source_doc_id=record_set.source_doc_id,
+                record_count=0,
+            )
+        )
+        session.commit()
+        document_id = record_set.source_doc_id
+
+    listing = client.get("/api/documents").json()
+    assert listing["total"] == 1
+    assert listing["counts"]["academic_ready"] == 1
+
+    assert client.delete(f"/api/documents/{document_id}").status_code == 204
+    listing = client.get("/api/documents").json()
+    assert listing["total"] == 0
+    assert listing["counts"]["academic_ready"] == 0
+    assert listing["counts"]["processing"] == 0
 
 
 def test_status_endpoint_matches_detail(client: TestClient, worker, context) -> None:

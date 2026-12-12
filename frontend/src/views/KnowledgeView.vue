@@ -29,10 +29,11 @@ import FileUploader from '@/components/documents/FileUploader.vue'
 import JobProgressPanel from '@/components/documents/JobProgressPanel.vue'
 import { describeDatasetState } from '@/domain/demoState'
 import {
+  documentNeedsProcessing,
+  documentStatusNote,
   documentSubtitle,
   fileTypeLabel,
   formatLocalDateTime,
-  isDocumentProcessing,
   locatorLabel,
   sourceLabel,
 } from '@/domain/documents'
@@ -98,6 +99,7 @@ const stats = computed(() => [
   { label: '全部文档', value: documents.total },
   { label: '可检索', value: documents.counts.retrievable },
   { label: '处理中', value: documents.counts.processing },
+  { label: '学业资料已就绪', value: documents.counts.academic_ready },
   { label: '失败', value: documents.counts.failed },
 ])
 
@@ -157,7 +159,7 @@ function matchesStatus(item: DocumentListItem, filter: StatusFilter): boolean {
     case 'retrievable':
       return item.retrievable
     case 'processing':
-      return isDocumentProcessing(item.status)
+      return documentNeedsProcessing(item)
     case 'candidate':
       return item.status === 'ready' && item.activation_state === 'candidate'
     case 'inactive':
@@ -365,6 +367,10 @@ onBeforeUnmount(() => {
         <p class="ep-stat__value">{{ stat.value }}</p>
       </div>
     </div>
+
+    <p v-if="documents.counts.academic_ready > 0" class="ep-stats__note">
+      学业资料已就绪 {{ documents.counts.academic_ready }} 份，仅用于学业规划，不参与问答检索。
+    </p>
 
     <div class="ep-knowledge__grid">
       <aside class="ep-knowledge__side" aria-label="演示资料与加载任务">
@@ -613,7 +619,15 @@ onBeforeUnmount(() => {
           <div><dt>来源</dt><dd>{{ sourceLabel(detailDocument.source_type) }}</dd></div>
           <div><dt>类别</dt><dd>{{ documentSubtitle(detailDocument) }}</dd></div>
           <div><dt>类型</dt><dd>{{ fileTypeLabel(detailDocument.file_type) }}</dd></div>
-          <div><dt>状态</dt><dd><StatusTag :document="detailDocument" /></dd></div>
+          <div>
+            <dt>状态</dt>
+            <dd>
+              <StatusTag :document="detailDocument" />
+              <span v-if="documentStatusNote(detailDocument)" class="ep-detail__note">
+                {{ documentStatusNote(detailDocument) }}
+              </span>
+            </dd>
+          </div>
           <div><dt>当前阶段</dt><dd>{{ detailDocument.current_stage ?? '—' }}</dd></div>
           <div><dt>切片 / 内容块</dt><dd>{{ detailDocument.chunk_count }} / {{ detailDocument.block_count }}</dd></div>
           <div><dt>定位能力</dt><dd>{{ locatorLabel(detailDocument.locator_types) }}</dd></div>
@@ -635,8 +649,21 @@ onBeforeUnmount(() => {
 <style scoped>
 .ep-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--ep-space-3);
+}
+
+.ep-stats__note {
+  margin-top: var(--ep-space-2);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ep-color-text-secondary);
+}
+
+.ep-detail__note {
+  margin-left: var(--ep-space-2);
+  font-size: 12px;
+  color: var(--ep-color-text-secondary);
 }
 
 .ep-stat {

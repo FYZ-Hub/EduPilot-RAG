@@ -18,6 +18,7 @@ import {
   downloadHtmlFile,
   renderPlanningReportHtml,
 } from '@/domain/planningReport'
+import { printReportHtml, cancelActivePrint } from '@/domain/reportPrint'
 import ErrorAlert from '@/components/common/ErrorAlert.vue'
 import SourceDrawer from '@/components/common/SourceDrawer.vue'
 import AcademicImportDialog from '@/components/academic/AcademicImportDialog.vue'
@@ -37,16 +38,12 @@ const academic = useAcademicStore()
 
 const recordsOpen = ref(false)
 const rulesOpen = ref(false)
-const evidenceOpen = ref(false)
 const focusedChunkId = ref<string | null>(null)
+/** 每次“查看证据”都自增：同一 chunk 再次点击也能重新展开、滚动与高亮。 */
+const focusRequest = ref(0)
+const printing = ref(false)
 const sourceOpen = ref(false)
 const sourceChunkId = ref<string | null>(null)
-
-const mediaQuery =
-  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia('(min-width: 1200px)')
-    : null
-const isWide = ref(mediaQuery ? mediaQuery.matches : true)
 
 const connected = computed(() => health.connection === 'connected')
 const backendDown = computed(() => health.connection === 'error')
@@ -92,6 +89,9 @@ const exportError = ref<string | null>(null)
  * 导出报告的门控：只有「成功结果 + 快照 + 选择一致 + 结果未过期」同时成立才可导出。
  * 返回 ``null`` 表示可导出，否则给出简短原因。 */
 const exportBlockedReason = computed<string | null>(() => {
+  if (result.value === null) {
+    return '请先选择两份资料并计算，成功后才能打印或导出报告。'
+  }
   if (academic.calculating) {
     return '正在计算，完成后可导出。'
   }
@@ -223,9 +223,7 @@ async function onCalculate(): Promise<void> {
 
 function onFocusEvidence(chunkId: string): void {
   focusedChunkId.value = chunkId
-  if (!isWide.value) {
-    evidenceOpen.value = true
-  }
+  focusRequest.value += 1
 }
 
 /** 仅使用已接受的快照生成并下载 HTML；不重新计算、不发请求、不调用模型。 */
@@ -244,6 +242,27 @@ function onExportReport(): void {
   }
 }
 
+/** 浏览器打印另存 PDF：复用同一份报告 HTML，不重新计算、不请求规划接口。 */
+async function onPrintReport(): Promise<void> {
+  if (printing.value) {
+    return
+  }
+  exportError.value = null
+  const snapshot = academic.reportSnapshot
+  if (snapshot === null || exportBlockedReason.value !== null) {
+    return
+  }
+  printing.value = true
+  try {
+    const html = renderPlanningReportHtml(snapshot, new Date())
+    await printReportHtml(html)
+  } catch {
+    exportError.value = '无法打开打印视图，请检查浏览器是否拦截了打印窗口后重试。'
+  } finally {
+    printing.value = false
+  }
+}
+
 function onOpenSource(item: PlanningEvidence): void {
   sourceChunkId.value = item.chunk_id
   sourceOpen.value = true
@@ -258,21 +277,12 @@ async function bootstrap(): Promise<void> {
 
 onMounted(() => {
   void bootstrap()
-  if (mediaQuery) {
-    mediaQuery.addEventListener('change', onMediaChange)
-  }
 })
 
 onBeforeUnmount(() => {
+  cancelActivePrint()
   academic.cancel()
-  if (mediaQuery) {
-    mediaQuery.removeEventListener('change', onMediaChange)
-  }
 })
-
-function onMediaChange(event: MediaQueryListEvent): void {
-  isWide.value = event.matches
-}
 </script>
 
 <template>
@@ -433,33 +443,53 @@ function onMediaChange(event: MediaQueryListEvent): void {
       </ol>
     </div>
 
+    <section
+      class="ep-card ep-planning__report"
+      data-testid="planning-report-actions"
+      aria-labelledby="planning-report-actions-title"
+    >
+      <div class="ep-planning__report-head">
+        <div>
+          <h2 id="planning-report-actions-title" class="ep-planning__report-title">核对报告</h2>
+          <p class="ep-planning__report-hint">PDF 通过浏览器打印另存，保存位置由你选择。</p>
+          <p class="ep-planning__report-hint">下载 HTML 报告，可通过浏览器打印或另存为 PDF。</p>
+        </div>
+        <div class="ep-planning__report-buttons">
+          <ElButton
+            type="primary"
+            data-testid="planning-print"
+            :loading="printing"
+            :disabled="!canExportReport"
+            @click="onPrintReport"
+          >
+            打印 / 保存 PDF
+          </ElButton>
+          <ElButton
+            data-testid="planning-export"
+            :disabled="!canExportReport"
+            @click="onExportReport"
+          >
+            下载 HTML
+          </ElButton>
+        </div>
+      </div>
+      <p
+        v-if="!canExportReport && exportBlockedReason"
+        class="ep-planning__report-blocked"
+        data-testid="planning-export-blocked"
+      >
+        {{ exportBlockedReason }}
+      </p>
+      <p v-if="exportError" class="ep-planning__report-error" role="alert">
+        {{ exportError }}
+      </p>
+    </section>
+
     <template v-if="result">
       <header class="ep-planning__result-head">
         <h2 class="ep-planning__task-title">计算结果</h2>
         <span class="ep-planning__task-step">第 2 步</span>
       </header>
-
-      <div class="ep-planning__export">
-        <ElButton
-          class="ep-planning__export-button"
-          data-testid="planning-export"
-          :disabled="!canExportReport"
-          @click="onExportReport"
-        >
-          导出核对报告
-        </ElButton>
-        <p class="ep-planning__export-hint">下载 HTML 报告，可通过浏览器打印或另存为 PDF。</p>
-        <p
-          v-if="!canExportReport && exportBlockedReason"
-          class="ep-planning__export-blocked"
-          data-testid="planning-export-blocked"
-        >
-          {{ exportBlockedReason }}
-        </p>
-        <p v-if="exportError" class="ep-planning__export-error" role="alert">
-          {{ exportError }}
-        </p>
-      </div>
 
       <header class="ep-planning__result-context" aria-label="结果来源">
         <p class="ep-planning__result-record">
@@ -482,86 +512,62 @@ function onMediaChange(event: MediaQueryListEvent): void {
 
       <CreditSummary :result="result" />
 
-      <div class="ep-planning__layout" :class="{ 'is-wide': isWide }">
-        <div class="ep-planning__main">
-          <CategoryGapList :gaps="categoryGaps" />
-          <MissingCourseList
-            :courses="missingCourses"
-            :evidence="evidence"
-            @focus-evidence="onFocusEvidence"
-          />
-        </div>
+      <ConflictWarningPanel
+        :warnings="conflictWarnings"
+        :evidence="evidence"
+        @focus-evidence="onFocusEvidence"
+      />
 
-        <aside v-if="isWide" class="ep-planning__aside">
-          <ConflictWarningPanel
-            :warnings="conflictWarnings"
-            :evidence="evidence"
-            @focus-evidence="onFocusEvidence"
-          />
-          <PlanningEvidencePanel
-            :evidence="evidence"
-            :focused-chunk-id="focusedChunkId"
-            @open-source="onOpenSource"
-          />
-        </aside>
-      </div>
+      <CategoryGapList :gaps="categoryGaps" />
 
-      <ElButton
-        v-if="!isWide"
-        class="ep-planning__evidence-button"
-        @click="evidenceOpen = true"
-      >
-        查看计算证据
-      </ElButton>
+      <MissingCourseList
+        :courses="missingCourses"
+        :evidence="evidence"
+        @focus-evidence="onFocusEvidence"
+      />
+
+      <PlanningEvidencePanel
+        :evidence="evidence"
+        :focused-chunk-id="focusedChunkId"
+        :focus-nonce="focusRequest"
+        @open-source="onOpenSource"
+      />
     </template>
       </div>
 
       <aside class="ep-planning__help" aria-label="计算前核对清单">
-        <h2 class="ep-planning__help-title">计算前，先核对</h2>
-        <p class="ep-planning__help-text">课程记录与培养方案共同决定计算结果。</p>
-        <ol class="ep-planning__help-list">
-          <li>
-            <span class="ep-planning__help-index" aria-hidden="true">01</span>
-            <div>
-              <p class="ep-planning__help-item">记录是否完整</p>
-              <p class="ep-planning__help-hint">确认已通过、在修与未通过课程均已记录。</p>
-            </div>
-          </li>
-          <li>
-            <span class="ep-planning__help-index" aria-hidden="true">02</span>
-            <div>
-              <p class="ep-planning__help-item">规则是否适用</p>
-              <p class="ep-planning__help-hint">确认专业、入学年份与方案版本。</p>
-            </div>
-          </li>
-          <li>
-            <span class="ep-planning__help-index" aria-hidden="true">03</span>
-            <div>
-              <p class="ep-planning__help-item">结果需要核对</p>
-              <p class="ep-planning__help-hint">查看原文证据，留意冲突与待确认提醒。</p>
-            </div>
-          </li>
-        </ol>
-        <p class="ep-planning__help-note">
-          学分由确定性规则引擎计算，来源证据可追溯。结果供学业核对参考。
-        </p>
+        <details class="ep-planning__help-details" :open="!result">
+          <summary class="ep-planning__help-summary">计算前，先核对</summary>
+          <p class="ep-planning__help-text">课程记录与培养方案共同决定计算结果。</p>
+          <ol class="ep-planning__help-list">
+            <li>
+              <span class="ep-planning__help-index" aria-hidden="true">01</span>
+              <div>
+                <p class="ep-planning__help-item">记录是否完整</p>
+                <p class="ep-planning__help-hint">确认已通过、在修与未通过课程均已记录。</p>
+              </div>
+            </li>
+            <li>
+              <span class="ep-planning__help-index" aria-hidden="true">02</span>
+              <div>
+                <p class="ep-planning__help-item">规则是否适用</p>
+                <p class="ep-planning__help-hint">确认专业、入学年份与方案版本。</p>
+              </div>
+            </li>
+            <li>
+              <span class="ep-planning__help-index" aria-hidden="true">03</span>
+              <div>
+                <p class="ep-planning__help-item">结果需要核对</p>
+                <p class="ep-planning__help-hint">查看原文证据，留意冲突与待确认提醒。</p>
+              </div>
+            </li>
+          </ol>
+          <p class="ep-planning__help-note">
+            学分由确定性规则引擎计算，来源证据可追溯。结果供学业核对参考。
+          </p>
+        </details>
       </aside>
     </div>
-
-    <ElDrawer v-if="!isWide" v-model="evidenceOpen" title="计算证据" size="480px">
-      <div class="ep-planning__drawer">
-        <ConflictWarningPanel
-          :warnings="conflictWarnings"
-          :evidence="evidence"
-          @focus-evidence="onFocusEvidence"
-        />
-        <PlanningEvidencePanel
-          :evidence="evidence"
-          :focused-chunk-id="focusedChunkId"
-          @open-source="onOpenSource"
-        />
-      </div>
-    </ElDrawer>
 
     <AcademicImportDialog
       v-model="recordsOpen"
@@ -585,10 +591,10 @@ function onMediaChange(event: MediaQueryListEvent): void {
   gap: var(--ep-space-4);
 }
 
-/* 主计算区 + 右侧核对帮助（桌面约 280px） */
+/* 结果主体单列全宽；帮助区在下方，不挤窄数字与证据 */
 .ep-planning__workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ep-space-5);
   align-items: start;
 }
@@ -601,10 +607,47 @@ function onMediaChange(event: MediaQueryListEvent): void {
 }
 
 .ep-planning__help {
-  padding: var(--ep-space-4);
+  padding: 0;
   border: 1px solid var(--ep-color-border);
   border-radius: var(--ep-radius-card);
   background-color: var(--ep-color-surface);
+}
+
+.ep-planning__help-details {
+  padding: var(--ep-space-4);
+}
+
+.ep-planning__help-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ep-space-2);
+  cursor: pointer;
+  font-size: var(--ep-font-size-section);
+  line-height: var(--ep-line-height-section);
+  font-weight: 600;
+  list-style: none;
+}
+
+.ep-planning__help-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ep-planning__help-summary::after {
+  content: '展开';
+  flex-shrink: 0;
+  font-size: var(--ep-font-size-meta);
+  font-weight: 400;
+  color: var(--ep-color-text-muted);
+}
+
+.ep-planning__help-details[open] > .ep-planning__help-summary::after {
+  content: '收起';
+}
+
+.ep-planning__help-details:focus-visible {
+  outline: 2px solid var(--ep-color-primary);
+  outline-offset: 2px;
 }
 
 .ep-planning__help-title {
@@ -667,10 +710,6 @@ function onMediaChange(event: MediaQueryListEvent): void {
 }
 
 @media (max-width: 1023px) {
-  .ep-planning__workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .ep-planning__empty-steps {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -722,34 +761,49 @@ function onMediaChange(event: MediaQueryListEvent): void {
   gap: var(--ep-space-3);
 }
 
-/* 导出入口：与标题同区块，按钮 + 一句说明 + 禁用原因 */
-.ep-planning__export {
+/* 报告操作区：始终可见；无结果时按钮禁用并说明原因 */
+.ep-planning__report {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: var(--ep-space-2);
+}
+
+.ep-planning__report-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ep-space-3);
   flex-wrap: wrap;
-  gap: var(--ep-space-2) var(--ep-space-3);
-  margin-top: calc(-1 * var(--ep-space-2));
 }
 
-.ep-planning__export-button {
-  flex-shrink: 0;
-}
-
-.ep-planning__export-hint {
+.ep-planning__report-title {
   margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.ep-planning__report-hint {
+  margin: 2px 0 0;
   color: var(--ep-color-text-muted);
   font-size: 13px;
   line-height: 20px;
 }
 
-.ep-planning__export-blocked {
+.ep-planning__report-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ep-space-2);
+}
+
+.ep-planning__report-blocked {
   margin: 0;
   color: var(--ep-color-warning);
   font-size: 13px;
   line-height: 20px;
 }
 
-.ep-planning__export-error {
+.ep-planning__report-error {
   margin: 0;
   color: var(--ep-color-danger);
   font-size: 13px;
@@ -757,11 +811,17 @@ function onMediaChange(event: MediaQueryListEvent): void {
 }
 
 @media (max-width: 767px) {
-  .ep-planning__export {
-    align-items: flex-start;
+  .ep-planning__report-head {
     flex-direction: column;
-    gap: var(--ep-space-1);
-    margin-top: 0;
+  }
+
+  .ep-planning__report-buttons {
+    width: 100%;
+  }
+
+  .ep-planning__report-buttons :deep(.el-button) {
+    flex: 1 1 0;
+    margin-left: 0;
   }
 }
 
@@ -895,37 +955,6 @@ function onMediaChange(event: MediaQueryListEvent): void {
 .ep-planning__result-invalid {
   color: var(--ep-color-warning-text, #b45309);
   font-weight: 600;
-}
-
-.ep-planning__layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--ep-space-5);
-  align-items: start;
-}
-
-.ep-planning__layout.is-wide {
-  grid-template-columns: minmax(0, 1fr) 360px;
-}
-
-.ep-planning__main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ep-space-5);
-  min-width: 0;
-}
-
-.ep-planning__aside {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ep-space-4);
-  min-width: 0;
-}
-
-.ep-planning__drawer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ep-space-5);
 }
 
 @media (max-width: 767px) {

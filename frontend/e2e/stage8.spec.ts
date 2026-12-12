@@ -164,6 +164,19 @@ test('场景4 正常问答 → 流式回答 → 引用 → 原文', async ({ pag
   expect(sourceRequests).toHaveLength(1)
   await expect(page.locator('.ep-source__locator .el-tag').first()).toBeVisible()
   await expect(page.locator('.ep-source__text')).not.toBeEmpty()
+  await page.keyboard.press('Escape')
+
+  // 1440 正常回答态：回答正文已渲染、引用来源默认收起、输入区与发送按钮仍在首屏。
+  const sources = page.locator('[data-testid="message-sources"]').first()
+  if (await sources.evaluate((element) => (element as HTMLDetailsElement).open)) {
+    await sources.locator('summary').click()
+  }
+  await expect(sources).not.toHaveAttribute('open', '')
+  const assistant = page.locator('.ep-msg--assistant').last()
+  await expect(assistant).toContainText('学分')
+  await page.screenshot({ path: test.info().outputPath('chat-1440-page.png'), fullPage: true })
+  await assistant.screenshot({ path: test.info().outputPath('chat-1440-answer.png') })
+  await sources.screenshot({ path: test.info().outputPath('chat-1440-sources-collapsed.png') })
 
   expect(applicationIssues(issues)).toEqual([])
 })
@@ -208,7 +221,9 @@ test('场景5 无依据拒答：真实过滤器范围 + 真实 backend 拒答', 
   await expect(assistant.getByRole('button', { name: /^查看引用 \d+$/ })).toHaveCount(0)
   await expect(assistant.locator('.ep-evidence-card')).toHaveCount(0)
   await expect(page.locator('.ep-evidence-card')).toHaveCount(0)
-  await expect(page.locator('.ep-evidence__empty')).toContainText('点击回答中的引用查看原文')
+  // 右侧常驻证据栏已移除：拒答回答内不应出现“引用来源”折叠区，也不应残留旧空态。
+  await expect(assistant.locator('[data-testid="message-sources"]')).toHaveCount(0)
+  await expect(page.locator('.ep-evidence__empty')).toHaveCount(0)
 
   // 真实协议取证：必须通过同一条助手消息的“检索详情”读取服务端 outcome / reason_code，
   // 不得根据文案推断；本场景不做任何请求拦截。
@@ -315,21 +330,19 @@ test('场景6 导入课程记录与培养规则 → 计算 → 结果与证据',
     await expect(page.locator('.ep-conflicts__ok')).toContainText('未发现规则冲突')
   }
 
-  // 桌面：证据面板常驻
-  await expect(page.locator('.ep-planning__aside')).toBeVisible()
-  await expect(page.locator('.ep-planning__aside .ep-planning-evidence')).toBeVisible()
+  // 证据不再堆在右侧：结果区域内按来源文件分组，全部证据仍可访问
+  await expect(page.locator('.ep-planning-evidence')).toBeVisible()
+  await expect(page.getByTestId('planning-evidence-group').first()).toBeVisible()
   expect(plan.evidence.length).toBeGreaterThan(0)
   await expect(page.locator('.ep-evidence-card')).toHaveCount(plan.evidence.length)
+  await page.screenshot({ path: test.info().outputPath('planning-1440.png'), fullPage: true })
 
-  // 窄屏：点击证据芯片后抽屉首次打开即高亮并滚动到目标
+  // 窄屏同样可用：点击证据芯片后自动展开所属分组、定位并高亮目标
   await page.setViewportSize({ width: 1024, height: 768 })
-  await expect(page.locator('.ep-planning__aside')).toBeHidden()
   const chip = page.locator('.ep-evidence-chip').first()
   await expect(chip).toBeVisible()
   const focusedChunkId = await chip.getAttribute('data-chunk-id')
   await chip.click()
-  const drawer = page.getByRole('dialog')
-  await expect(drawer).toBeVisible()
   const focusedCard = page.locator(`.ep-evidence-card.is-focused[data-chunk-id="${focusedChunkId}"]`)
   await expect(focusedCard).toBeVisible()
 
@@ -512,6 +525,11 @@ test('场景8 三档视口、真实 bounding box、键盘与 200% 缩放', async
   await page.getByRole('button', { name: '发送' }).click()
   await expect(page.getByRole('button', { name: '复制回答' })).toBeVisible({ timeout: 60_000 })
 
+  // 来源区默认折叠在回答内部，测量前先展开。
+  const messageSources = page.locator('[data-testid="message-sources"]').first()
+  await messageSources.locator('summary').click()
+  await expect(messageSources).toHaveAttribute('open', '')
+
   const selectBox = await page.locator('.ep-evidence-card__select').first().boundingBox()
   const openBox = await page.locator('.ep-evidence-card__open').first().boundingBox()
   expect(selectBox).not.toBeNull()
@@ -561,6 +579,7 @@ test('场景8 三档视口、真实 bounding box、键盘与 200% 缩放', async
   expect(mobileOpen!.height).toBeGreaterThanOrEqual(44)
   layout.push({ kind: 'mobile-target', widget: 'ep-evidence-card__select', box: mobileSelect })
   layout.push({ kind: 'mobile-target', widget: 'ep-evidence-card__open', box: mobileOpen })
+  await page.screenshot({ path: test.info().outputPath('chat-390-expanded.png'), fullPage: true })
 
   // 200% 等价验证：把 1440×900 的有效 CSS viewport 缩小为 720×450
   // （等价布局验证；不是操作浏览器菜单缩放，也不是 CDP pageScaleFactor）

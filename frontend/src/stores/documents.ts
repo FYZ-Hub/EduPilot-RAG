@@ -17,12 +17,22 @@ import {
   type DocumentCounts,
   type DocumentListItem,
 } from '@/api/documents'
-import { isDocumentProcessing } from '@/domain/documents'
+import {
+  documentNeedsProcessing,
+  isAcademicEvidenceReady,
+  isDocumentProcessing,
+} from '@/domain/documents'
 
 /** 非终态文档的状态轮询间隔（UI_SPEC 5.5）。 */
 export const DOCUMENT_STATUS_POLL_INTERVAL_MS = 2000
 
-const EMPTY_COUNTS: DocumentCounts = { ready: 0, retrievable: 0, processing: 0, failed: 0 }
+const EMPTY_COUNTS: DocumentCounts = {
+  ready: 0,
+  retrievable: 0,
+  processing: 0,
+  failed: 0,
+  academic_ready: 0,
+}
 
 export const useDocumentsStore = defineStore('documents', () => {
   const items = ref<DocumentListItem[]>([])
@@ -36,14 +46,15 @@ export const useDocumentsStore = defineStore('documents', () => {
   let statusTimer: ReturnType<typeof setTimeout> | null = null
   let statusAbort: AbortController | null = null
 
-  /** 需要持续跟踪状态的 upload 文档。 */
+  /** 需要持续跟踪状态的 upload 文档；已就绪的学业证据资料不参与轮询。 */
   const processingUploadIds = computed(() =>
     items.value
-      .filter((item) => item.source_type === 'upload' && isDocumentProcessing(item.status))
+      .filter((item) => item.source_type === 'upload' && documentNeedsProcessing(item))
       .map((item) => item.id),
   )
   const hasProcessing = computed(() => processingUploadIds.value.length > 0)
   const retrievableCount = computed(() => counts.value.retrievable)
+  const academicReadyCount = computed(() => counts.value.academic_ready)
 
   async function fetchList(options: { silent?: boolean } = {}): Promise<void> {
     if (!options.silent) {
@@ -52,7 +63,7 @@ export const useDocumentsStore = defineStore('documents', () => {
     try {
       const payload = await listDocuments()
       items.value = payload.items
-      counts.value = payload.counts
+      counts.value = { ...EMPTY_COUNTS, ...payload.counts }
       total.value = payload.total
       loaded.value = true
       error.value = null
@@ -127,7 +138,7 @@ export const useDocumentsStore = defineStore('documents', () => {
         if (index >= 0) {
           items.value[index] = result
         }
-        if (!isDocumentProcessing(result.status)) {
+        if (!isDocumentProcessing(result.status) || isAcademicEvidenceReady(result)) {
           settled = true
         }
       }
@@ -175,6 +186,7 @@ export const useDocumentsStore = defineStore('documents', () => {
     processingUploadIds,
     hasProcessing,
     retrievableCount,
+    academicReadyCount,
     load,
     refresh,
     startStatusPolling,

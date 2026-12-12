@@ -341,7 +341,7 @@ PlanningReportSnapshot:
 - 至少以下情况禁止导出：没有完整成功快照；快照与结果归属 ID 不一致；当前选择与结果归属不一致；`resultNotUpdated=true`；正在计算或加载选项；来源已被现有状态机判为失效。
 - 已有一致成功快照时，后端离线也允许本地导出；导出不得发起新请求、健康检查、重新计算或模型调用。
 
-报告为独立 UTF-8 HTML：样式内嵌，无脚本、外链、CDN、外部字体或 localhost 原文链接；可通过浏览器打印或另存为 PDF，但不自动打印。章节固定为：结果来源（含明确标注为“客户端记录”的接收与导出时间）、四个学分数字、全部类别缺口、全部缺失必修课、全部冲突与提醒、全部 `PlanningResult.evidence`。数字直接取自后端并沿用前端既有 `formatCredit`，不重算、不修正；`remaining_credits=0` 不能推断毕业通过，必须保留缺失必修课。
+报告为独立 UTF-8 HTML：样式内嵌，无脚本、外链、CDN、外部字体或 localhost 原文链接；可通过浏览器打印或另存为 PDF，但不自动打印。页面报告操作区固定提供“打印 / 保存 PDF”与“下载 HTML”：前者复用同一份成功快照与 HTML，在受控隐藏 iframe 中打开打印视图并调用浏览器打印，等待字体就绪、处理关闭/取消与资源清理，不引入 PDF 库、不请求规划接口，也不宣称程序直接下载 PDF。章节固定为：结果来源（含明确标注为“客户端记录”的接收与导出时间）、四个学分数字、全部类别缺口、全部缺失必修课、全部冲突与提醒、全部 `PlanningResult.evidence`。数字直接取自后端并沿用前端既有 `formatCredit`，不重算、不修正；`remaining_credits=0` 不能推断毕业通过，必须保留缺失必修课。
 
 证据逐条保留文件名、文档版本、生效日期、页码/工作表/行范围/章节与 quote；报告不套用聊天答案的 10 条引用上限，聊天契约保持不变。仅对真实存在的 `evidence_chunk_ids` 建立报告内部锚点，缺失关联如实显示，不推断总分或类别的证据关系。所有动态名称、提醒与 quote 一律按文本转义，不执行原文 HTML、不拼接可执行脚本；下载文件名使用受控前缀与时间，不把未经处理的上传文件名用作路径。
 
@@ -425,6 +425,7 @@ failed
       "dataset_version": "2026.1",
       "status": "ready",
       "retrievable": true,
+      "academic_ready": false,
       "activation_state": "active",
       "current_stage": null,
       "chunk_count": 24,
@@ -435,11 +436,11 @@ failed
     }
   ],
   "total": 1,
-  "counts": {"ready": 1, "retrievable": 1, "processing": 0, "failed": 0}
+  "counts": {"ready": 1, "retrievable": 1, "processing": 0, "failed": 0, "academic_ready": 0}
 }
 ```
 
-`GET /api/documents` 返回所有未删除文档，包括候选版本和已退役的 demo 文档；检索层仍必须过滤不可检索项。`error` 非空时只包含 `code`、`message`、`retryable`。`source_type` 只允许 `demo`、`upload`。`status` 表示处理流水线状态，`retrievable` 才表示当前是否可进入 Dense/FTS 检索；两者不得混用。`activation_state` 只允许 `active`、`candidate`、`inactive` 或 null：upload 固定为 null，且仅 `status=ready` 时 `retrievable=true`；demo 只有 `status=ready` 且属于 active dataset 时为 `active + true`，新版本整体激活前为 `candidate + false`，退役版本为 `inactive + false`；所有非 ready 文档均为 false。`counts.ready` 是流水线完成数，`counts.retrievable` 才是当前可检索数。
+`GET /api/documents` 返回所有未删除文档，包括候选版本和已退役的 demo 文档；检索层仍必须过滤不可检索项。`error` 非空时只包含 `code`、`message`、`retryable`。`source_type` 只允许 `demo`、`upload`。`status` 表示处理流水线状态，`retrievable` 才表示当前是否可进入 Dense/FTS 检索；两者不得混用。`activation_state` 只允许 `active`、`candidate`、`inactive` 或 null：upload 固定为 null，且仅 `status=ready` 时 `retrievable=true`；demo 只有 `status=ready` 且属于 active dataset 时为 `active + true`，新版本整体激活前为 `candidate + false`，退役版本为 `inactive + false`；所有非 ready 文档均为 false。`counts.ready` 是流水线完成数，`counts.retrievable` 才是当前可检索数。`academic_ready=true` 表示该资料的持久化状态虽为 `queued`，但已通过 `AcademicRecordSet`/`AcademicRuleSet.source_doc_id` 关联到 `status=ready` 的学业集合、且不归属任何 `DocumentPipelineState`；这类“仅用于学业规划的证据资料”不计入 `counts.processing`，由 `counts.academic_ready` 单独统计，前端不得用 `total - retrievable` 猜测。无法确认学业归属或仍有流水线的文档维持原 `processing` 语义；该字段是只读展示元信息，不修改持久化状态、`retrievable`、索引或学分计算。
 
 `POST /api/documents` 每次接收一个文件；新建或连接处理任务返回 HTTP 202，命中已就绪文档返回 HTTP 200。新建响应示例：
 
@@ -720,7 +721,7 @@ quote
 
 1. 知识库管理：加载演示资料、异步进度、上传、状态、预览、删除。
 2. RAG 问答：流式回答、引用抽屉、原文定位、拒答状态。
-3. 学业规划：已修/在修/剩余学分、缺失必修课、类别缺口、冲突警告，并可导出不重新计算的独立 HTML 核对报告（见 5.3，可通过浏览器打印或另存为 PDF）。
+3. 学业规划：已修/在修/剩余学分、缺失必修课、类别缺口、冲突警告，并可“打印 / 保存 PDF”或下载不重新计算的独立 HTML 核对报告（见 5.3，打印另存由浏览器完成）。
 
 所有页面具备 loading、empty、error、disabled 状态。知识库为空时可以引导加载演示资料，但不得自动触发导入。
 

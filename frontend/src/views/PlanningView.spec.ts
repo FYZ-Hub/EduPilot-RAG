@@ -15,6 +15,13 @@ const mocks = vi.hoisted(() => ({
   importAcademicRules: vi.fn(),
   calculateAcademicPlan: vi.fn(),
   fetchSource: vi.fn(),
+  printReportHtml: vi.fn(),
+  cancelActivePrint: vi.fn(),
+}))
+
+vi.mock('@/domain/reportPrint', () => ({
+  printReportHtml: mocks.printReportHtml,
+  cancelActivePrint: mocks.cancelActivePrint,
 }))
 
 vi.mock('@/api/health', async () => {
@@ -520,7 +527,7 @@ describe('PlanningView evidence and lifecycle', () => {
     expect(mocks.fetchSource).toHaveBeenCalledWith(chunkId, expect.anything())
   })
 
-  it('moves the evidence into a drawer on narrower viewports', async () => {
+  it('keeps the evidence inline after a result and collapses the pre-check help', async () => {
     stubMatchMedia(false)
     mocks.fetchAcademicOptions.mockResolvedValue(options(['rs-1'], ['ru-1']))
     mocks.calculateAcademicPlan.mockResolvedValue(
@@ -547,15 +554,16 @@ describe('PlanningView evidence and lifecycle', () => {
     await buttonByText(wrapper, '开始计算')!.trigger('click')
     await flushPromises()
 
+    // 结果区单列全宽：证据就在结果下方，不再有右侧 aside / 抽屉按钮。
     expect(wrapper.find('.ep-planning__aside').exists()).toBe(false)
-
-    const openEvidence = buttonByText(wrapper, '查看计算证据')
-    expect(openEvidence).toBeTruthy()
-
-    await openEvidence!.trigger('click')
-    await flushPromises()
-
+    expect(buttonByText(wrapper, '查看计算证据')).toBeUndefined()
     expect(wrapper.find('.ep-evidence-card').exists()).toBe(true)
+
+    // 有帮助结果时，计算前清单默认收起，但仍可展开。
+    const help = wrapper.find('.ep-planning__help-details')
+    expect(help.exists()).toBe(true)
+    expect((help.element as HTMLDetailsElement).open).toBe(false)
+    expect(help.text()).toContain('计算前，先核对')
   })
 
   it('cancels in-flight work when the page unmounts', async () => {
@@ -684,9 +692,13 @@ describe('PlanningView report export', () => {
 
     const exportButton = wrapper.find('[data-testid="planning-export"]')
     expect(exportButton.exists()).toBe(true)
-    expect(exportButton.text()).toContain('导出核对报告')
+    expect(exportButton.text()).toBe('下载 HTML')
     expect(exportButton.attributes('disabled')).toBeUndefined()
+    const printButton = wrapper.find('[data-testid="planning-print"]')
+    expect(printButton.text()).toBe('打印 / 保存 PDF')
+    expect(printButton.attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).toContain('下载 HTML 报告，可通过浏览器打印或另存为 PDF。')
+    expect(wrapper.text()).toContain('PDF 通过浏览器打印另存，保存位置由你选择。')
     expect(wrapper.find('[data-testid="planning-export-blocked"]').exists()).toBe(false)
   })
 
@@ -751,6 +763,109 @@ describe('PlanningView report export', () => {
     expect(mocks.fetchHealth.mock.calls.length).toBe(healthCalls)
   })
 
+  it('keeps the report actions visible but disabled before any successful result', async () => {
+    mocks.fetchAcademicOptions.mockResolvedValue(options(['rs-1'], ['ru-1']))
+    const { wrapper } = await mountView()
+
+    expect(wrapper.find('[data-testid="planning-print"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="planning-export"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="planning-export-blocked"]').text()).toContain(
+      '请先选择两份资料并计算，成功后才能打印或导出报告。',
+    )
+  })
+
+  it('opens the browser print view from the same snapshot without recalculating', async () => {
+    const { wrapper } = await mountWithResult(
+      plan({
+        missing_required_courses: [
+          {
+            course_code: 'CS401',
+            course_name: '毕业设计',
+            credits: 8.0,
+            category: '专业必修',
+            evidence_chunk_ids: ['chunk-1'],
+          },
+        ],
+        evidence: [
+          {
+            chunk_id: 'chunk-1',
+            doc_id: 'doc-rule-1',
+            file_name: '培养方案.pdf',
+            document_version: '2026.1',
+            effective_from: '2026-09-01',
+            page_number: 3,
+            sheet_name: null,
+            row_start: null,
+            row_end: null,
+            section_title: '课程设置',
+            quote: '毕业设计为必修课。',
+          },
+        ],
+      }),
+    )
+    mocks.printReportHtml.mockResolvedValue('printed')
+    const optionCalls = mocks.fetchAcademicOptions.mock.calls.length
+    const planCalls = mocks.calculateAcademicPlan.mock.calls.length
+
+    await wrapper.find('[data-testid="planning-print"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.printReportHtml).toHaveBeenCalledTimes(1)
+    const html = String(mocks.printReportHtml.mock.calls[0]?.[0] ?? '')
+    expect(html).toContain('EduPilot RAG 学业核对报告')
+    expect(html).toContain('155.0')
+    expect(html).toContain('CS401')
+    expect(html).toContain('毕业设计为必修课。')
+    expect(mocks.calculateAcademicPlan.mock.calls.length).toBe(planCalls)
+    expect(mocks.fetchAcademicOptions.mock.calls.length).toBe(optionCalls)
+  })
+
+  it('does not start a second print job while the first one is active', async () => {
+    const { wrapper } = await mountWithResult()
+    let resolvePrint: (outcome: 'printed') => void = () => undefined
+    mocks.printReportHtml.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePrint = resolve
+      }),
+    )
+
+    const button = wrapper.find('[data-testid="planning-print"]')
+    await button.trigger('click')
+    await flushPromises()
+    expect(button.attributes('disabled')).toBeDefined()
+    await button.trigger('click')
+    await flushPromises()
+
+    expect(mocks.printReportHtml).toHaveBeenCalledTimes(1)
+    resolvePrint('printed')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="planning-print"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('cancels print preparation when the view unmounts', async () => {
+    const { wrapper } = await mountWithResult()
+    mocks.printReportHtml.mockReturnValue(new Promise(() => undefined))
+
+    await wrapper.find('[data-testid="planning-print"]').trigger('click')
+    await flushPromises()
+    wrapper.unmount()
+
+    expect(mocks.cancelActivePrint).toHaveBeenCalled()
+  })
+
+  it('reports print-view failures without losing the result', async () => {
+    const { wrapper } = await mountWithResult()
+    mocks.printReportHtml.mockRejectedValueOnce(new Error('popup blocked'))
+
+    await wrapper.find('[data-testid="planning-print"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.ep-planning__report-error').text()).toContain(
+      '无法打开打印视图，请检查浏览器是否拦截了打印窗口后重试。',
+    )
+    expect(wrapper.text()).toContain('155.0')
+  })
+
   it('blocks export when the current selection no longer owns the result', async () => {
     const { wrapper } = await mountWithResult()
 
@@ -812,7 +927,7 @@ describe('PlanningView report export', () => {
     await wrapper.find('[data-testid="planning-export"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.ep-planning__export-error').text()).toContain(
+    expect(wrapper.find('.ep-planning__report-error').text()).toContain(
       '报告下载失败，请重试；当前结果与选择不会丢失。',
     )
     // 结果仍在，按钮仍可用，用户可以重试。

@@ -66,7 +66,7 @@ function payload(overrides: Partial<DocumentListPayload> = {}): DocumentListPayl
   return {
     items: [],
     total: 0,
-    counts: { ready: 0, retrievable: 0, processing: 0, failed: 0 },
+    counts: { ready: 0, retrievable: 0, processing: 0, failed: 0, academic_ready: 0 },
     ...overrides,
   }
 }
@@ -124,7 +124,10 @@ describe('KnowledgeView', () => {
   it('binds the statistics cards to counts.retrievable instead of counts.ready', async () => {
     mocks.fetchHealth.mockResolvedValue(health('ready'))
     mocks.listDocuments.mockResolvedValue(
-      payload({ total: 9, counts: { ready: 5, retrievable: 2, processing: 1, failed: 1 } }),
+      payload({
+        total: 9,
+        counts: { ready: 5, retrievable: 2, processing: 1, failed: 1, academic_ready: 2 },
+      }),
     )
     const wrapper = mountView()
     await flushPromises()
@@ -132,7 +135,11 @@ describe('KnowledgeView', () => {
     expect(statValue(wrapper, '全部文档')).toBe('9')
     expect(statValue(wrapper, '可检索')).toBe('2')
     expect(statValue(wrapper, '处理中')).toBe('1')
+    expect(statValue(wrapper, '学业资料已就绪')).toBe('2')
     expect(statValue(wrapper, '失败')).toBe('1')
+    expect(wrapper.find('.ep-stats__note').text()).toContain(
+      '学业资料已就绪 2 份，仅用于学业规划，不参与问答检索。',
+    )
     wrapper.unmount()
   })
 
@@ -173,6 +180,7 @@ describe('KnowledgeView', () => {
             dataset_version: '2026.1',
             status: 'ready',
             retrievable: true,
+            academic_ready: false,
             activation_state: 'active',
             current_stage: 'completed',
             chunk_count: 1,
@@ -184,7 +192,7 @@ describe('KnowledgeView', () => {
           },
         ],
         total: 1,
-        counts: { ready: 1, retrievable: 1, processing: 0, failed: 0 },
+        counts: { ready: 1, retrievable: 1, processing: 0, failed: 0, academic_ready: 0 },
       }),
     )
     const wrapper = mountView()

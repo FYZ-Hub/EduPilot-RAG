@@ -29,6 +29,8 @@ from app.documents.identity import (
 from app.documents.chunking import ChunkDraft, compute_chunk_id, document_checksum
 from app.embedding.base import EmbeddingDescriptor
 from app.models import (
+    AcademicRecordSet,
+    AcademicRuleSet,
     DemoSeedJobDocument,
     Document,
     DocumentBlock,
@@ -118,7 +120,47 @@ def chunk_counts(session: Session, doc_ids: list[str]) -> dict[str, int]:
     return {doc_id: count for doc_id, count in rows}
 
 
-def serialize_list_item(document: Document, block_count: int, chunk_count: int = 0) -> dict:
+def academic_evidence_ready_ids(session: Session, doc_ids: Sequence[str]) -> set[str]:
+    """返回「已就绪、仅用于学业规划证据」的文档 ID 集合。
+
+    学业导入的 ``Document`` 处在 ``queued`` 只是状态投影，不进入 RAG 流水线：
+    它们由 ``AcademicRecordSet`` / ``AcademicRuleSet`` 的 ``source_doc_id`` 关联，
+    集合已就绪即代表证据可用，**不得**因此继续计入文档「处理中」。
+
+    判定同时要求没有 ``DocumentPipelineState``：只要曾经进入真实 RAG 流水线，
+    就仍按普通文档计时与轮询，避免误隐藏真正排队的任务。重复关联由集合去重。
+    """
+    if not doc_ids:
+        return set()
+    ready: set[str] = set()
+    for model in (AcademicRecordSet, AcademicRuleSet):
+        ready.update(
+            session.scalars(
+                select(model.source_doc_id).where(
+                    model.source_doc_id.in_(doc_ids),
+                    model.status == constants.STATUS_READY,
+                )
+            )
+        )
+    if not ready:
+        return set()
+    pipelined = set(
+        session.scalars(
+            select(DocumentPipelineState.doc_id).where(
+                DocumentPipelineState.doc_id.in_(ready)
+            )
+        )
+    )
+    return ready - pipelined
+
+
+def serialize_list_item(
+    document: Document,
+    block_count: int,
+    chunk_count: int = 0,
+    *,
+    academic_ready: bool = False,
+) -> dict:
     return {
         "id": document.id,
         "file_name": document.file_name,
@@ -128,6 +170,7 @@ def serialize_list_item(document: Document, block_count: int, chunk_count: int =
         "dataset_version": document.dataset_version,
         "status": document.status,
         "retrievable": bool(document.retrievable),
+        "academic_ready": bool(academic_ready),
         "activation_state": document.activation_state,
         "current_stage": document.current_stage,
         "chunk_count": chunk_count,
@@ -139,8 +182,16 @@ def serialize_list_item(document: Document, block_count: int, chunk_count: int =
     }
 
 
-def serialize_detail(document: Document, block_count: int, chunk_count: int = 0) -> dict:
-    payload = serialize_list_item(document, block_count, chunk_count)
+def serialize_detail(
+    document: Document,
+    block_count: int,
+    chunk_count: int = 0,
+    *,
+    academic_ready: bool = False,
+) -> dict:
+    payload = serialize_list_item(
+        document, block_count, chunk_count, academic_ready=academic_ready
+    )
     payload.update(
         {
             "document_version": document.document_version,
@@ -169,9 +220,13 @@ def list_documents_payload(session: Session) -> dict:
     doc_ids = [document.id for document in documents]
     blocks = block_counts(session, doc_ids)
     chunks = chunk_counts(session, doc_ids)
+    academic_ready_ids = academic_evidence_ready_ids(session, doc_ids)
     items = [
         serialize_list_item(
-            document, blocks.get(document.id, 0), chunks.get(document.id, 0)
+            document,
+            blocks.get(document.id, 0),
+            chunks.get(document.id, 0),
+            academic_ready=document.id in academic_ready_ids,
         )
         for document in documents
     ]
@@ -182,15 +237,25 @@ def list_documents_payload(session: Session) -> dict:
             "ready": sum(1 for item in items if item["status"] == constants.STATUS_READY),
             "retrievable": sum(1 for item in items if item["retrievable"]),
             "processing": sum(
-                1 for item in items if item["status"] in constants.ACTIVE_PUBLIC_STATUSES
+                1
+                for item in items
+                if item["status"] in constants.ACTIVE_PUBLIC_STATUSES
+                and not item["academic_ready"]
             ),
             "failed": sum(1 for item in items if item["status"] == constants.STATUS_FAILED),
+            "academic_ready": sum(1 for item in items if item["academic_ready"]),
         },
     }
 
 
-def status_payload(document: Document, block_count: int, chunk_count: int = 0) -> dict:
-    return serialize_list_item(document, block_count, chunk_count)
+def status_payload(
+    document: Document,
+    block_count: int,
+    chunk_count: int = 0,
+    *,
+    academic_ready: bool = False,
+) -> dict:
+    return serialize_list_item(document, block_count, chunk_count, academic_ready=academic_ready)
 
 
 def build_chunk_records(

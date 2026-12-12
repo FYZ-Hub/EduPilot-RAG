@@ -25,11 +25,15 @@ const emit = defineEmits<{ 'focus-evidence': [chunkId: string] }>()
 const GROUP_ORDER: ConflictGroup[] = ['version', 'time', 'record', 'other']
 
 const groups = computed(() =>
-  GROUP_ORDER.map((group) => ({
-    group,
-    label: conflictGroupLabel(group),
-    items: props.warnings.filter((warning) => conflictGroup(warning.code) === group),
-  })).filter((group) => group.items.length > 0),
+  GROUP_ORDER.map((group) => {
+    const items = props.warnings.filter((warning) => conflictGroup(warning.code) === group)
+    return {
+      group,
+      label: conflictGroupLabel(group),
+      items,
+      severity: items.some((warning) => warning.severity === 'blocking') ? 'blocking' : 'warning',
+    }
+  }).filter((group) => group.items.length > 0),
 )
 
 function linked(warning: ConflictWarning): PlanningEvidence[] {
@@ -46,13 +50,21 @@ function linked(warning: ConflictWarning): PlanningEvidence[] {
     </p>
 
     <div v-else class="ep-conflicts__groups">
-      <section
+      <details
         v-for="group in groups"
         :key="group.group"
         class="ep-conflict-group"
         :data-group="group.group"
+        :data-severity="group.severity"
+        open
       >
-        <h3 class="ep-conflict-group__title">{{ group.label }}</h3>
+        <summary class="ep-conflict-group__summary">
+          <span class="ep-conflict-group__title">{{ group.label }}</span>
+          <span class="ep-conflict-group__meta">
+            {{ group.items.length }} 条 ·
+            {{ group.severity === 'blocking' ? '阻断' : '提醒' }}
+          </span>
+        </summary>
 
         <ul class="ep-conflict-group__items">
           <li
@@ -81,7 +93,7 @@ function linked(warning: ConflictWarning): PlanningEvidence[] {
             </p>
           </li>
         </ul>
-      </section>
+      </details>
     </div>
   </section>
 </template>
@@ -94,12 +106,48 @@ function linked(warning: ConflictWarning): PlanningEvidence[] {
   min-width: 0;
 }
 
-.ep-conflicts__title,
+.ep-conflicts__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ep-color-text-secondary);
+}
+
+.ep-conflict-group__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ep-space-2);
+  min-height: 40px;
+  padding: var(--ep-space-2) 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ep-conflict-group__summary::-webkit-details-marker {
+  display: none;
+}
+
+.ep-conflict-group__summary:focus-visible {
+  outline: 2px solid var(--ep-color-primary);
+  outline-offset: 2px;
+}
+
+.ep-conflict-group__meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ep-color-text-muted);
+}
+
 .ep-conflict-group__title {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--ep-color-text-secondary);
+}
+
+.ep-conflict-group[data-severity='blocking'] .ep-conflict-group__meta {
+  color: var(--ep-color-danger);
 }
 
 .ep-conflicts__ok {

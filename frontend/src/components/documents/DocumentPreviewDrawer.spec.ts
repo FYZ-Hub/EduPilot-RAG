@@ -16,6 +16,7 @@ function detail(overrides: Partial<DocumentDetail> = {}): DocumentDetail {
     dataset_version: '2026.1',
     status: 'ready',
     retrievable: true,
+    academic_ready: false,
     activation_state: 'active',
     current_stage: 'completed',
     chunk_count: 2,

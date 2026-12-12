@@ -112,6 +112,19 @@ test('场景1 导出报告：内容与本次规划结果一致、导出零请求
   page,
   issues,
 }) => {
+  // 受控打印替身：真实 reportPrint 仍会创建 iframe、写入报告并调用 print；
+  // 这里只替换原生 print 对话框，记录调用并触发 afterprint，避免无头浏览器挂起。
+  await page.addInitScript(() => {
+    const topWindow = window.top as unknown as {
+      __epPrintCalls?: Array<{ title: string; text: string }>
+    }
+    topWindow.__epPrintCalls ??= []
+    window.print = () => {
+      topWindow.__epPrintCalls!.push({ title: document.title, text: document.body.innerText })
+      window.dispatchEvent(new Event('afterprint'))
+    }
+  })
+
   const recordSetId = await importCorpus(
     page,
     '/academic/records/import',
@@ -123,12 +136,67 @@ test('场景1 导出报告：内容与本次规划结果一致、导出零请求
   await openPlanning(page, recordSetId, ruleSetId)
   const plan = await calculate(page)
 
+  // 证据在结果区域内按来源文件分组，默认只展开摘要，不再铺满右侧原文。
+  await expect(
+    page.getByRole('heading', { name: `计算依据（${plan.evidence.length} 条）` }),
+  ).toBeVisible()
+  const evidenceGroups = page.getByTestId('planning-evidence-group')
+  await expect(evidenceGroups.first()).toBeVisible()
+  await expect(evidenceGroups.first().locator('.ep-planning-evidence__file')).toHaveText(
+    plan.evidence[0]!.file_name,
+  )
+  // 缺失课程的「查看证据」能自动展开所属分组并高亮对应卡片。
+  const missingEvidence = page.locator('.ep-missing__row .ep-evidence-chip').first()
+  if (await missingEvidence.count()) {
+    const chunkId = await missingEvidence.getAttribute('data-chunk-id')
+    await missingEvidence.click()
+    await expect(
+      page.locator(`.ep-evidence-card.is-focused[data-chunk-id="${chunkId}"]`),
+    ).toBeVisible()
+  }
+
   const exportButton = page.getByTestId('planning-export')
+  const printButton = page.getByTestId('planning-print')
   await expect(exportButton).toBeVisible()
   await expect(exportButton).toBeEnabled()
-  await expect(exportButton).toContainText('导出核对报告')
+  await expect(exportButton).toContainText('下载 HTML')
+  await expect(printButton).toBeVisible()
+  await expect(printButton).toBeEnabled()
+  await expect(printButton).toContainText('打印 / 保存 PDF')
   await expect(page.getByTestId('planning-export-blocked')).toHaveCount(0)
+  await expect(page.getByText('PDF 通过浏览器打印另存，保存位置由你选择。')).toBeVisible()
   await expect(page.getByText('下载 HTML 报告，可通过浏览器打印或另存为 PDF。')).toBeVisible()
+
+  // 打印入口：复用同一份快照，不重算、不触发下载、不新增任何 API 请求。
+  const printRequests: string[] = []
+  const collectPrint = (request: { url(): string }) => {
+    if (request.url().includes('/api/')) printRequests.push(request.url())
+  }
+  page.on('request', collectPrint)
+  const printDownload = page.waitForEvent('download', { timeout: 1200 }).catch(() => null)
+  await printButton.click()
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __epPrintCalls?: unknown[] }).__epPrintCalls?.length ?? 0,
+      ),
+    )
+    .toBe(1)
+  page.off('request', collectPrint)
+  expect(printRequests, `打印触发了额外请求：${printRequests.join(', ')}`).toEqual([])
+  expect(await printDownload, '打印入口不应直接下载文件').toBeNull()
+
+  const printCalls = await page.evaluate(
+    () =>
+      (window as unknown as { __epPrintCalls?: Array<{ title: string; text: string }> })
+        .__epPrintCalls ?? [],
+  )
+  expect(printCalls).toHaveLength(1)
+  expect(printCalls[0]?.text).toContain('EduPilot RAG 学业核对报告')
+  expect(printCalls[0]?.text).toContain('结果供学业核对参考。')
+  expect(printCalls[0]?.text).toContain(plan.remaining_credits.toFixed(1))
+  await expect(page.locator('iframe[title="学业核对报告打印视图"]')).toHaveCount(0)
 
   // 导出前后记录所有 API 请求：点击导出不得新增任何请求。
   const exportRequests: string[] = []

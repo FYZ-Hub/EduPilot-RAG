@@ -18,7 +18,6 @@ import ErrorAlert from '@/components/common/ErrorAlert.vue'
 import SourceDrawer from '@/components/common/SourceDrawer.vue'
 import ChatComposer from '@/components/chat/ChatComposer.vue'
 import ChatDetailsDialog from '@/components/chat/ChatDetailsDialog.vue'
-import EvidencePanel from '@/components/chat/EvidencePanel.vue'
 import MessageBubble from '@/components/chat/MessageBubble.vue'
 import RetrievalScopePanel from '@/components/chat/RetrievalScopePanel.vue'
 import { useAcademicStore } from '@/stores/academic'
@@ -459,9 +458,9 @@ onBeforeUnmount(() => {
             v-for="message in chat.messages"
             :key="message.id"
             :message="message"
-            :active-citation-index="chat.selectedCitationIndex"
             :can-retry="chat.canRetry && message.id === chat.messages.at(-1)?.id"
             @select-citation="chat.selectCitation($event)"
+            @open-source="openSource"
             @copy="copyAnswer(message)"
             @details="openDetails(message)"
             @retry="onRetry"
@@ -472,8 +471,8 @@ onBeforeUnmount(() => {
             v-if="liveMessage"
             :message="liveMessage"
             streaming
-            :active-citation-index="chat.selectedCitationIndex"
             @select-citation="chat.selectCitation($event)"
+            @open-source="openSource"
             @copy="copyAnswer(liveMessage)"
             @details="openDetails(liveMessage)"
           />
@@ -501,15 +500,6 @@ onBeforeUnmount(() => {
           />
         </div>
       </div>
-
-      <aside class="ep-chat__aside">
-        <EvidencePanel
-          :citations="chat.citations"
-          :selected-index="chat.selectedCitationIndex"
-          @select="chat.selectCitation($event)"
-          @open-source="openSource"
-        />
-      </aside>
     </div>
 
     <ChatDetailsDialog v-model="detailsOpen" :message="detailsMessage" />
@@ -551,12 +541,10 @@ onBeforeUnmount(() => {
 }
 
 .ep-chat__layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  /* 单行必须受容器高度约束，否则证据栏内容会把整行撑高、把输入区顶出首屏 */
-  grid-template-rows: minmax(0, 1fr);
-  gap: var(--ep-space-5);
-  align-items: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ep-space-4);
   flex: 1;
   min-height: 0;
 }
@@ -566,7 +554,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--ep-space-3);
   width: 100%;
-  max-width: 820px;
+  max-width: 880px;
   min-width: 0;
   min-height: 0;
   /* 状态提示、规划面板变高时只压缩消息区，不把输入区顶出桌面首屏 */
@@ -696,19 +684,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
-.ep-chat__aside {
-  min-width: 0;
-  /* 证据多时由证据栏自身滚动承接，不撑高页面、不裁剪证据 */
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 @media (max-width: 1199px) {
-  .ep-chat__layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .ep-chat__main {
     max-width: none;
   }
@@ -782,25 +758,19 @@ onBeforeUnmount(() => {
 }
 
 @media (min-width: 1200px) {
-  .ep-chat__layout {
-    grid-template-columns: minmax(0, 1fr) 320px;
-    gap: var(--ep-space-4);
+  .ep-chat__main {
+    max-width: 880px;
   }
 }
 
 @media (max-width: 1199px) {
-  /* 平板 / 窄桌面：不锁视口高度，证据栏自然排到会话下方，主列保持可读宽度 */
+  /* 平板 / 窄桌面：不锁视口高度，消息区自然滚动 */
   .ep-chat {
     height: auto;
   }
 
-  .ep-chat__layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--ep-space-4);
-  }
-
-  .ep-chat__aside {
-    order: 2;
+  .ep-chat__main {
+    max-width: none;
   }
 }
 
