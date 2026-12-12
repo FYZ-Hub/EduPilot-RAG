@@ -188,11 +188,41 @@ describe('AppLayout', () => {
     expect(wrapper.text()).toContain('演示数据均为虚构')
   })
 
+  it('keeps a neutral compact entry label, and only says 状态未知 when the backend is unreachable', async () => {
+    const { wrapper } = await mountLayout()
+    expect(wrapper.find('.ep-status__compact').text()).toBe('服务状态')
+
+    const { wrapper: down } = await mountLayout({ down: true })
+    expect(down.find('.ep-status__compact').text()).toBe('状态未知')
+    // 断连时完整文案仍由健康状态驱动，紧凑入口不改变判定
+    expect(down.find('.ep-status__text').text()).toBe('后端不可连接')
+  })
+
+  it('keeps aria-expanded, aria-controls and the dialog role in sync with the real panel', async () => {
+    const { wrapper } = await mountLayout()
+
+    const trigger = wrapper.find('.ep-status')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(trigger.attributes('aria-controls')).toBe('ep-health-panel')
+
+    const panel = await openHealthPanel(wrapper)
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+
+    const dialog = wrapper.find('#ep-health-panel')
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.attributes('role')).toBe('dialog')
+    expect(dialog.element.contains(panel.element)).toBe(true)
+
+    await trigger.trigger('keydown', { key: 'Escape' })
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('#ep-health-panel').exists()).toBe(false)
+  })
+
   it('expands a four-layer status panel built from the real health payload', async () => {
     const { wrapper } = await mountLayout()
 
-    // ElPopover 的展开动画在 jsdom 中不会跑完过渡，因此这里只断言
-    // 「点击后内容可访问，且各层数据来自真实响应」，不依赖 CSS 可见性。
+    // 展开后的内容由真实 health 响应驱动；这里只断言可访问性与数据分层，
+    // 不依赖 CSS 可见性（jsdom 不执行过渡动画）。
     const panel = await openHealthPanel(wrapper)
     expect(panel.exists()).toBe(true)
     expect(panel.attributes('aria-label')).toBe('后端状态分层详情')
@@ -336,9 +366,9 @@ describe('AppLayout', () => {
     const { wrapper } = await mountLayout()
 
     const footer = wrapper.find('.ep-sidebar__footer')
-    expect(footer.text()).toContain('知识库概况')
+    expect(footer.text()).toContain('可信资料，清晰边界')
     expect(footer.text()).toContain('可检索 2 / 共 3')
-    expect(footer.text()).toContain('演示数据：空知识库')
+    expect(footer.text()).toContain('空知识库')
     expect(footer.text()).not.toContain('阶段 1')
   })
 

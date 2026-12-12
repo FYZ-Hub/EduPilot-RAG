@@ -15,7 +15,6 @@ import { MAX_CHAT_MESSAGE_CHARS, type ChatCitation } from '@/api/chat'
 import { isNearBottom } from '@/domain/scroll'
 import AcademicSelectionPanel from '@/components/academic/AcademicSelectionPanel.vue'
 import ErrorAlert from '@/components/common/ErrorAlert.vue'
-import PageHeader from '@/components/common/PageHeader.vue'
 import SourceDrawer from '@/components/common/SourceDrawer.vue'
 import ChatComposer from '@/components/chat/ChatComposer.vue'
 import ChatDetailsDialog from '@/components/chat/ChatDetailsDialog.vue'
@@ -299,11 +298,14 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ep-view ep-chat">
-    <PageHeader title="RAG 问答" description="按检索证据回答，并展示原文引用与定位">
-      <template #actions>
-        <span class="ep-chat__retrievable">当前可检索文档：{{ retrievable }}</span>
-      </template>
-    </PageHeader>
+    <div class="ep-view-head ep-chat__head">
+      <div class="ep-chat__head-copy">
+        <p class="ep-kicker">GROUNDED ANSWERS</p>
+        <h1 class="ep-view-head__title">问答助手</h1>
+        <p class="ep-view-head__sub">让每个答案，都能回到原文核对。</p>
+      </div>
+      <span class="ep-chat__retrievable">当前可检索文档：{{ retrievable }}</span>
+    </div>
 
     <p v-if="bootstrapping" class="ep-chat__loading">正在读取后端能力与知识库状态…</p>
 
@@ -517,7 +519,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ep-chat {
-  gap: var(--ep-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-3);
+  /* 1440×900 首屏内保持输入区可见：在视口高度内自行滚动消息区 */
+  height: calc(100vh - var(--ep-topbar-height) - 2 * var(--ep-content-padding));
+  min-height: 520px;
 }
 
 .ep-chat__retrievable {
@@ -546,28 +553,37 @@ onBeforeUnmount(() => {
 .ep-chat__layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
+  /* 单行必须受容器高度约束，否则证据栏内容会把整行撑高、把输入区顶出首屏 */
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--ep-space-5);
-  align-items: start;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
 }
 
 .ep-chat__main {
   display: flex;
   flex-direction: column;
-  gap: var(--ep-space-4);
+  gap: var(--ep-space-3);
   width: 100%;
   max-width: 820px;
   min-width: 0;
+  min-height: 0;
+  /* 状态提示、规划面板变高时只压缩消息区，不把输入区顶出桌面首屏 */
+  overflow: hidden;
 }
 
 .ep-chat__scroll {
   display: flex;
   flex-direction: column;
   gap: var(--ep-space-4);
-  min-height: 240px;
-  max-height: 58vh;
+  flex: 1 1 0;
+  /* 保留最小高度：任何状态下消息与错误提示都必须可见，极端错误态允许整页略超一屏 */
+  min-height: 120px;
   padding-right: var(--ep-space-1);
   overflow-y: auto;
   overflow-wrap: anywhere;
+  scroll-behavior: smooth;
 }
 
 .ep-chat__empty {
@@ -682,6 +698,10 @@ onBeforeUnmount(() => {
 
 .ep-chat__aside {
   min-width: 0;
+  /* 证据多时由证据栏自身滚动承接，不撑高页面、不裁剪证据 */
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 @media (max-width: 1199px) {
@@ -691,6 +711,110 @@ onBeforeUnmount(() => {
 
   .ep-chat__main {
     max-width: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .ep-chat,
+  .ep-chat__head,
+  .ep-chat__layout,
+  .ep-chat__main,
+  .ep-chat__scroll,
+  .ep-chat__composer {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .ep-chat {
+    gap: var(--ep-space-3);
+    height: auto;
+    min-height: 0;
+  }
+
+  .ep-chat__scroll {
+    /* 手机端让消息区随内容自然增高，避免长回答被内部滚动截断 */
+    flex: none;
+    max-height: none;
+  }
+
+  .ep-chat__planning {
+    padding: var(--ep-space-3);
+  }
+
+  .ep-chat__planning-head {
+    flex-wrap: wrap;
+  }
+
+  /* 手机端输入区回到正常文档流：吸底会压住正文、引用和“完整规划”链接 */
+  .ep-chat__composer {
+    padding-top: var(--ep-space-2);
+    padding-bottom: var(--ep-space-2);
+  }
+
+  /* 给固定底部导航留出高度，保证最后一条消息、证据与链接都能滚到导航上方 */
+  .ep-chat {
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0));
+  }
+}
+
+/* 晴蓝设计：页头与两栏会话布局 */
+.ep-chat__head {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--ep-space-4);
+  margin-bottom: var(--ep-space-4);
+}
+
+.ep-chat__head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ep-chat__retrievable {
+  flex-shrink: 0;
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
+  color: var(--ep-color-text-muted);
+}
+
+@media (min-width: 1200px) {
+  .ep-chat__layout {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: var(--ep-space-4);
+  }
+}
+
+@media (max-width: 1199px) {
+  /* 平板 / 窄桌面：不锁视口高度，证据栏自然排到会话下方，主列保持可读宽度 */
+  .ep-chat {
+    height: auto;
+  }
+
+  .ep-chat__layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ep-space-4);
+  }
+
+  .ep-chat__aside {
+    order: 2;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .ep-chat__scroll {
+    max-height: 52vh;
+  }
+}
+
+@media (max-width: 767px) {
+  .ep-chat__head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ep-space-2);
   }
 }
 </style>

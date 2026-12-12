@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { RouterView, useRoute } from 'vue-router'
-import { ArrowDown, Menu as MenuIcon, Reading } from '@element-plus/icons-vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { ArrowDown, Reading } from '@element-plus/icons-vue'
 
 import AppNav from '@/components/common/AppNav.vue'
 import { describeDatasetState } from '@/domain/demoState'
@@ -14,10 +14,64 @@ const health = useHealthStore()
 const documents = useDocumentsStore()
 const demo = useDemoStore()
 
-const drawerOpen = ref(false)
-
 const pageTitle = computed(() => (route.meta.title as string | undefined) ?? 'EduPilot')
-const pageDescription = computed(() => (route.meta.description as string | undefined) ?? '')
+
+/**
+ * 只挂载一份导航：桌面用侧栏，手机用底栏。
+ * 避免同一路由出现两个 aria-current="page"，也避免隐藏导航进入键盘焦点。
+ */
+const MOBILE_QUERY = '(max-width: 767px)'
+const supportsMediaQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+const isMobile = ref(supportsMediaQuery && window.matchMedia(MOBILE_QUERY).matches)
+const mobileMedia = supportsMediaQuery ? window.matchMedia(MOBILE_QUERY) : null
+const onMobileChange = (event: MediaQueryListEvent) => {
+  isMobile.value = event.matches
+}
+
+onMounted(() => {
+  mobileMedia?.addEventListener('change', onMobileChange)
+})
+
+onBeforeUnmount(() => {
+  mobileMedia?.removeEventListener('change', onMobileChange)
+})
+
+/**
+ * 顶部状态弹层：自管理展开状态，保证 aria-expanded / aria-controls 与真实 DOM 一致，
+ * 并支持 Esc 关闭、点击外部关闭与焦点回退。
+ */
+const statusOpen = ref(false)
+const statusButton = ref<HTMLButtonElement | null>(null)
+const healthPanel = ref<HTMLElement | null>(null)
+
+const closeStatus = () => {
+  if (!statusOpen.value) return
+  statusOpen.value = false
+  statusButton.value?.focus()
+}
+
+const toggleStatus = () => {
+  statusOpen.value = !statusOpen.value
+  if (statusOpen.value) {
+    void nextTick(() => healthPanel.value?.focus())
+  }
+}
+
+const onDocumentPointerDown = (event: PointerEvent) => {
+  if (!statusOpen.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (statusButton.value?.contains(target) || healthPanel.value?.contains(target)) return
+  statusOpen.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+})
 
 /** 状态圆点语义（不只用颜色表达，同时提供文字）。 */
 const statusKind = computed(() => {
@@ -26,6 +80,14 @@ const statusKind = computed(() => {
   }
   return health.connection === 'error' ? 'down' : 'pending'
 })
+
+/**
+ * 手机端紧凑入口文案：断连时如实显示「状态未知」，
+ * 其余状态保持中性入口措辞，避免把未知状态说成可用或故障。
+ */
+const statusCompactText = computed(() =>
+  health.connection === 'error' ? '状态未知' : '服务状态',
+)
 
 /** 资料层：只用真实文档列表，未就绪或查询失败时不展示任何数字。 */
 const libraryText = computed(() => {
@@ -59,55 +121,50 @@ onMounted(() => {
     <a class="ep-skip-link" href="#main-content">跳到主要内容</a>
 
     <aside class="ep-sidebar">
-      <div class="ep-brand">
-        <ElIcon :size="24" class="ep-brand__icon"><Reading /></ElIcon>
-        <div class="ep-brand__text">
+      <RouterLink class="ep-brand" :to="{ name: 'home' }" aria-label="EduPilot 首页">
+        <span class="ep-brand__mark" aria-hidden="true">
+          <ElIcon :size="18"><Reading /></ElIcon>
+        </span>
+        <span class="ep-brand__text">
           <span class="ep-brand__name">EduPilot</span>
-          <span class="ep-brand__subtitle">学业导航</span>
-        </div>
-      </div>
+          <span class="ep-brand__subtitle">让学业规划有据可依</span>
+        </span>
+      </RouterLink>
 
-      <AppNav />
+      <p class="ep-sidebar__label">学习工作空间</p>
+      <AppNav v-if="!isMobile" />
 
-      <div class="ep-sidebar__footer" aria-label="知识库概况">
-        <p class="ep-sidebar__footer-title">知识库概况</p>
-        <p class="ep-sidebar__footer-hint">{{ libraryText }}</p>
-        <p class="ep-sidebar__footer-hint">演示数据：{{ datasetText }}</p>
+      <div class="ep-sidebar__footer" aria-label="资料与边界说明">
+        <p class="ep-sidebar__footer-title">可信资料，清晰边界</p>
+        <p class="ep-sidebar__footer-hint">演示资料均为虚构</p>
+        <p class="ep-sidebar__footer-hint">回答可追溯至原文</p>
+        <p class="ep-sidebar__footer-hint ep-sidebar__footer-hint--meta">
+          {{ libraryText }} · {{ datasetText }}
+        </p>
       </div>
     </aside>
 
     <div class="ep-main">
       <header class="ep-topbar">
-        <div class="ep-topbar__left">
-          <ElButton
-            class="ep-topbar__menu"
-            text
-            aria-label="打开导航"
-            @click="drawerOpen = true"
-          >
-            <ElIcon :size="20"><MenuIcon /></ElIcon>
-          </ElButton>
-          <div>
-            <p class="ep-topbar__title">{{ pageTitle }}</p>
-            <p class="ep-topbar__description">{{ pageDescription }}</p>
-          </div>
-        </div>
+        <nav class="ep-breadcrumb" aria-label="当前位置">
+          <span class="ep-breadcrumb__root">工作空间</span>
+          <span class="ep-breadcrumb__sep" aria-hidden="true">/</span>
+          <span class="ep-breadcrumb__current" aria-current="page">{{ pageTitle }}</span>
+        </nav>
 
         <div class="ep-topbar__right">
-          <ElPopover
-            trigger="click"
-            placement="bottom-end"
-            :width="340"
-            :teleported="false"
-            popper-class="ep-health-popover"
-          >
-            <template #reference>
-              <button
-                type="button"
-                class="ep-status"
-                aria-label="后端状态详情"
-                aria-haspopup="dialog"
-              >
+          <div class="ep-status-wrap">
+            <button
+              ref="statusButton"
+              type="button"
+              class="ep-status"
+              aria-label="后端状态详情"
+              aria-haspopup="dialog"
+              :aria-expanded="statusOpen ? 'true' : 'false'"
+              aria-controls="ep-health-panel"
+              @click="toggleStatus"
+              @keydown.esc="closeStatus"
+            >
                 <span
                   class="ep-status__dot"
                   :class="`ep-status__dot--${statusKind}`"
@@ -117,10 +174,21 @@ onMounted(() => {
                 <span v-if="health.capabilitySummary" class="ep-status__hint">
                   {{ health.capabilitySummary }}
                 </span>
+                <!-- 手机端紧凑入口：断连显示「状态未知」，其余保持中性入口文案 -->
+                <span class="ep-status__compact">{{ statusCompactText }}</span>
                 <ElIcon class="ep-status__caret" :size="12"><ArrowDown /></ElIcon>
               </button>
-            </template>
 
+            <div
+              v-if="statusOpen"
+              id="ep-health-panel"
+              ref="healthPanel"
+              class="ep-health-popover"
+              role="dialog"
+              aria-label="后端状态详情"
+              tabindex="-1"
+              @keydown.esc.stop="closeStatus"
+            >
             <div class="ep-health" role="group" aria-label="后端状态分层详情">
               <p class="ep-health__title">后端状态详情</p>
 
@@ -176,8 +244,9 @@ onMounted(() => {
                 </p>
               </section>
             </div>
-          </ElPopover>
-          <ElTag v-if="health.runModeLabel" size="small" type="info" effect="plain" disable-transitions>
+            </div>
+          </div>
+          <ElTag v-if="health.runModeLabel" size="small" effect="plain" disable-transitions>
             {{ health.runModeLabel }}
           </ElTag>
           <ElTag size="small" effect="plain" disable-transitions>演示数据均为虚构</ElTag>
@@ -197,21 +266,46 @@ onMounted(() => {
           <ElButton size="small" @click="health.load()">重新检测</ElButton>
         </ElAlert>
 
-        <RouterView />
+        <div class="ep-content__inner">
+          <RouterView />
+        </div>
+
+        <footer class="ep-footer">
+          <span>EduPilot RAG · 智联栈</span>
+          <span>虚构校园资料 · 证据驱动</span>
+        </footer>
       </main>
     </div>
 
-    <ElDrawer v-model="drawerOpen" direction="ltr" size="240px" title="导航">
+    <div v-if="isMobile" class="ep-bottom-nav">
       <AppNav />
-    </ElDrawer>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .ep-shell {
   display: grid;
-  grid-template-columns: var(--ep-sidebar-width) 1fr;
+  grid-template-columns: var(--ep-sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
+  background-color: var(--ep-color-page);
+}
+
+.ep-skip-link {
+  position: absolute;
+  left: var(--ep-space-4);
+  top: -48px;
+  z-index: 30;
+  padding: var(--ep-space-2) var(--ep-space-3);
+  border-radius: var(--ep-radius-control);
+  background-color: var(--ep-color-primary);
+  color: #fff;
+  font-size: var(--ep-font-size-body);
+  text-decoration: none;
+}
+
+.ep-skip-link:focus-visible {
+  top: var(--ep-space-2);
 }
 
 .ep-sidebar {
@@ -219,129 +313,179 @@ onMounted(() => {
   top: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--ep-space-6);
+  gap: var(--ep-space-5);
   height: 100vh;
-  padding: var(--ep-space-5) 0;
+  padding: var(--ep-space-5) var(--ep-space-3) var(--ep-space-4);
+  border-right: 1px solid var(--ep-color-border);
   background-color: var(--ep-color-surface);
-  border-right: 1px solid var(--ep-color-border-light);
 }
 
 .ep-brand {
   display: flex;
   align-items: center;
   gap: var(--ep-space-3);
-  padding: 0 var(--ep-space-4);
+  padding: 0 var(--ep-space-2);
+  color: inherit;
+  text-decoration: none;
 }
 
-.ep-brand__icon {
-  color: var(--ep-color-primary);
+.ep-brand:focus-visible {
+  outline: none;
+  box-shadow: var(--ep-focus-ring);
+  border-radius: var(--ep-radius-control);
+}
+
+.ep-brand__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background-color: var(--ep-color-primary);
+  color: #fff;
 }
 
 .ep-brand__text {
   display: flex;
   flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .ep-brand__name {
   font-size: 16px;
-  line-height: 24px;
   font-weight: 600;
+  letter-spacing: -0.2px;
+  color: var(--ep-color-text);
 }
 
 .ep-brand__subtitle {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ep-color-text-muted);
+}
+
+.ep-sidebar__label {
+  margin: 0;
+  padding: 0 var(--ep-space-3);
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.12em;
   color: var(--ep-color-text-muted);
 }
 
 .ep-sidebar__footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   margin-top: auto;
-  padding: var(--ep-space-3) var(--ep-space-4) 0;
+  padding: var(--ep-space-4) var(--ep-space-3) 0;
   border-top: 1px solid var(--ep-color-border-light);
 }
 
 .ep-sidebar__footer-title {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
+  margin: 0 0 2px;
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
   color: var(--ep-color-text-secondary);
 }
 
 .ep-sidebar__footer-hint {
-  margin-top: var(--ep-space-1);
-  font-size: 12px;
+  margin: 0;
+  font-size: 11px;
   line-height: 18px;
   color: var(--ep-color-text-muted);
+}
+
+.ep-sidebar__footer-hint--meta {
+  margin-top: var(--ep-space-2);
 }
 
 .ep-main {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 100vh;
 }
 
 .ep-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--ep-space-4);
-  height: var(--ep-topbar-height);
+  min-height: var(--ep-topbar-height);
   padding: 0 var(--ep-content-padding);
-  background-color: var(--ep-color-surface);
-  border-bottom: 1px solid var(--ep-color-border-light);
+  border-bottom: 1px solid var(--ep-color-border);
+  background-color: var(--ep-color-page);
 }
 
-.ep-topbar__left {
+.ep-breadcrumb {
   display: flex;
   align-items: center;
-  gap: var(--ep-space-3);
-  min-width: 0;
-}
-
-.ep-topbar__left > div {
-  min-width: 0;
-}
-
-.ep-topbar__title {
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-}
-
-.ep-topbar__description {
-  font-size: 13px;
-  line-height: 20px;
+  gap: var(--ep-space-2);
+  font-size: var(--ep-font-size-hint);
+  line-height: var(--ep-line-height-hint);
   color: var(--ep-color-text-muted);
-  overflow-wrap: anywhere;
+}
+
+.ep-breadcrumb__root {
+  color: var(--ep-color-text-muted);
+}
+
+.ep-breadcrumb__current {
+  color: var(--ep-color-text);
+  font-weight: 500;
 }
 
 .ep-topbar__right {
   display: flex;
   align-items: center;
-  gap: var(--ep-space-3);
-  flex-shrink: 0;
+  gap: var(--ep-space-2);
+  min-width: 0;
+}
+
+/* 状态入口与弹层：相对定位锚点，弹层展开时保持按钮可回焦 */
+.ep-status-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ep-health-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 18px;
+  border: 1px solid var(--ep-color-border);
+  border-radius: var(--ep-radius-card);
+  background-color: var(--ep-color-surface);
+  box-shadow: 0 16px 40px rgba(24, 35, 52, 0.14);
+  outline: none;
 }
 
 .ep-status {
   display: inline-flex;
   align-items: center;
-  gap: var(--ep-space-2);
-  padding: 2px var(--ep-space-2);
-  font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  gap: 6px;
+  max-width: 320px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--ep-color-border);
+  border-radius: 999px;
+  background-color: var(--ep-color-surface);
   color: var(--ep-color-text-secondary);
-  background: none;
-  border: none;
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
   cursor: pointer;
 }
 
 .ep-status:hover {
-  background-color: var(--ep-color-surface-subtle);
+  border-color: #cbd6e8;
 }
 
 .ep-status:focus-visible {
@@ -349,77 +493,12 @@ onMounted(() => {
   box-shadow: var(--ep-focus-ring);
 }
 
-.ep-status__hint {
-  color: var(--ep-color-text-muted);
-}
-
-.ep-status__caret {
-  color: var(--ep-color-text-muted);
-}
-
-.ep-health {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ep-space-3);
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--ep-color-text-secondary);
-}
-
-.ep-health__title {
-  font-weight: 600;
-  color: var(--ep-color-text);
-}
-
-.ep-health__layer {
-  border-top: 1px solid var(--ep-color-border-light);
-  padding-top: var(--ep-space-2);
-}
-
-.ep-health__layer-title {
-  font-weight: 500;
-  color: var(--ep-color-text-muted);
-}
-
-.ep-health__row {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--ep-space-3);
-  margin-top: var(--ep-space-1);
-}
-
-.ep-health__label {
-  flex-shrink: 0;
-}
-
-.ep-health__value {
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.ep-health__value[data-state='ready'] {
-  color: var(--ep-color-success);
-}
-
-.ep-health__value[data-state='unconfigured'],
-.ep-health__value[data-state='unavailable'] {
-  color: var(--ep-color-warning);
-}
-
-.ep-health__detail {
-  color: var(--ep-color-text-muted);
-}
-
-.ep-health__note {
-  margin-top: var(--ep-space-1);
-  color: var(--ep-color-text-muted);
-}
-
 .ep-status__dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background-color: var(--ep-color-text-muted);
+  flex-shrink: 0;
 }
 
 .ep-status__dot--ok {
@@ -434,10 +513,35 @@ onMounted(() => {
   background-color: var(--ep-color-danger);
 }
 
+.ep-status__dot--pending {
+  background-color: var(--ep-color-text-muted);
+}
+
+.ep-status__compact {
+  display: none;
+}
+
+.ep-status__text {
+  color: var(--ep-color-text);
+  white-space: nowrap;
+}
+
+.ep-status__hint {
+  color: var(--ep-color-text-muted);
+  white-space: nowrap;
+}
+
+.ep-status__caret {
+  color: var(--ep-color-text-muted);
+}
+
 .ep-content {
   flex: 1;
-  min-height: calc(100vh - var(--ep-topbar-height));
-  padding: var(--ep-content-padding);
+  width: 100%;
+  max-width: var(--ep-content-max-width);
+  margin: 0 auto;
+  padding: var(--ep-space-7) var(--ep-content-padding) var(--ep-space-4);
+  outline: none;
 }
 
 .ep-content__alert {
@@ -445,44 +549,110 @@ onMounted(() => {
 }
 
 .ep-content__alert-text {
-  margin-bottom: var(--ep-space-2);
+  margin: 0 0 var(--ep-space-2);
+  font-size: var(--ep-font-size-hint);
 }
 
-.ep-topbar__menu {
+.ep-content__inner {
+  width: 100%;
+}
+
+.ep-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ep-space-4);
+  margin-top: var(--ep-space-7);
+  padding: var(--ep-space-3) 0 0;
+  border-top: 1px solid var(--ep-color-border-light);
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
+  color: var(--ep-color-text-muted);
+}
+
+.ep-health {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-3);
+  font-size: var(--ep-font-size-hint);
+}
+
+.ep-health__title {
+  margin: 0;
+  font-size: var(--ep-font-size-body);
+  font-weight: 600;
+  color: var(--ep-color-text);
+}
+
+.ep-health__layer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ep-health__layer-title {
+  margin: 0 0 2px;
+  font-size: var(--ep-font-size-meta);
+  color: var(--ep-color-text-muted);
+}
+
+.ep-health__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ep-space-3);
+  margin: 0;
+}
+
+.ep-health__label {
+  color: var(--ep-color-text-muted);
+}
+
+.ep-health__value {
+  color: var(--ep-color-text);
+  text-align: right;
+}
+
+.ep-health__value[data-state='unavailable'] {
+  color: var(--ep-color-danger);
+}
+
+.ep-health__detail {
+  color: var(--ep-color-text-muted);
+}
+
+.ep-health__note {
+  margin: 0;
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
+  color: var(--ep-color-text-muted);
+}
+
+.ep-bottom-nav {
   display: none;
 }
 
-@media (min-width: 1440px) {
-  .ep-content {
-    padding: var(--ep-space-7);
+@media (max-width: 1199px) {
+  .ep-sidebar {
+    width: var(--ep-sidebar-width);
   }
 }
 
-@media (max-width: 1199px) {
-  .ep-shell {
-    grid-template-columns: var(--ep-sidebar-width-compact) 1fr;
+@media (max-width: 1023px) {
+  .ep-content {
+    padding: var(--ep-space-6) var(--ep-content-padding-tablet) var(--ep-space-4);
   }
 
-  .ep-brand {
-    justify-content: center;
-    padding: 0;
-  }
-
-  .ep-brand__text,
-  .ep-sidebar__footer,
-  :deep(.ep-nav__label) {
-    display: none;
-  }
-
-  :deep(.ep-nav__link) {
-    justify-content: center;
-    padding: var(--ep-space-2);
+  .ep-topbar {
+    padding: 0 var(--ep-content-padding-tablet);
   }
 }
 
 @media (max-width: 767px) {
   .ep-shell {
-    grid-template-columns: 1fr;
+    display: block;
+    overflow-x: clip;
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0));
   }
 
   .ep-sidebar {
@@ -490,30 +660,94 @@ onMounted(() => {
   }
 
   .ep-topbar {
-    height: auto;
-    flex-wrap: wrap;
-    row-gap: var(--ep-space-2);
-    padding-top: var(--ep-space-3);
-    padding-bottom: var(--ep-space-3);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    min-height: 44px;
+    padding: 0 var(--ep-content-padding-mobile);
+    background-color: var(--ep-color-page);
   }
 
-  .ep-topbar__left {
-    flex: 1 1 100%;
+  .ep-topbar__right :deep(.el-tag) {
+    display: none;
   }
 
+  /* 手机端压缩状态入口宽度；完整分层详情仍由弹层承载 */
   .ep-topbar__right {
     flex-shrink: 1;
-    flex-wrap: wrap;
-    width: 100%;
     min-width: 0;
+    margin-left: auto;
   }
 
-  .ep-topbar__menu {
-    display: inline-flex;
+  .ep-status {
+    max-width: 100%;
+    padding: 4px 8px;
+  }
+
+  .ep-status__text,
+  .ep-status__hint,
+  .ep-status__caret {
+    display: none;
+  }
+
+  .ep-status__compact {
+    display: inline;
+    font-size: 12px;
+    color: var(--ep-color-text);
+    white-space: nowrap;
+  }
+
+  .ep-status {
+    max-width: 200px;
+  }
+
+  .ep-status__hint {
+    display: none;
   }
 
   .ep-content {
-    padding: var(--ep-space-4);
+    padding: var(--ep-space-4) var(--ep-content-padding-mobile) var(--ep-space-2);
+  }
+
+  .ep-footer {
+    margin-top: var(--ep-space-5);
+    padding-bottom: var(--ep-space-2);
+  }
+
+  .ep-bottom-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    display: block;
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0));
+    border-top: 1px solid var(--ep-color-border);
+    background-color: var(--ep-color-surface);
+  }
+
+  .ep-bottom-nav :deep(.ep-nav) {
+    flex-direction: row;
+    gap: 2px;
+    padding: 0;
+  }
+
+  .ep-bottom-nav :deep(.ep-nav__link) {
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 44px;
+    padding: 4px 0;
+    border-radius: var(--ep-radius-control);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ep-status {
+    transition: none;
   }
 }
 </style>

@@ -121,6 +121,94 @@ a {
   border-color: var(--ep-color-evidence-soft);
 }
 
+/* 页头（晴蓝设计）：kicker + 唯一 h1 + 一句话说明，操作按钮靠右 */
+.ep-view-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: var(--ep-space-5);
+}
+
+.ep-kicker {
+  margin: 0;
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ep-color-text-muted);
+}
+
+.ep-view-head__title {
+  margin: 0;
+  font-size: var(--ep-font-size-h1);
+  line-height: var(--ep-line-height-h1);
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  color: var(--ep-color-text);
+}
+
+.ep-view-head__sub {
+  margin: 0;
+  font-size: var(--ep-font-size-body);
+  line-height: var(--ep-line-height-body);
+  color: var(--ep-color-text-secondary);
+}
+
+/* 主/次操作：每处只保留一个实心主按钮 */
+.ep-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--ep-control-height);
+  padding: 0 var(--ep-space-4);
+  border: 1px solid var(--ep-color-border);
+  border-radius: var(--ep-radius-control);
+  background-color: var(--ep-color-surface);
+  color: var(--ep-color-text);
+  font-size: var(--ep-font-size-body);
+  line-height: var(--ep-line-height-body);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ep-btn:hover {
+  border-color: #cbd6e8;
+  background-color: var(--ep-color-surface-subtle);
+}
+
+.ep-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ep-focus-ring);
+}
+
+.ep-btn--primary {
+  border-color: var(--ep-color-primary);
+  background-color: var(--ep-color-primary);
+  color: #fff;
+}
+
+.ep-btn--primary:hover {
+  border-color: var(--ep-color-primary-hover);
+  background-color: var(--ep-color-primary-hover);
+}
+
+@media (max-width: 767px) {
+  .ep-view-head {
+    margin-bottom: var(--ep-space-4);
+  }
+
+  .ep-view-head__title {
+    font-size: var(--ep-font-size-h1-compact);
+    line-height: var(--ep-line-height-h1-compact);
+  }
+
+  .ep-btn {
+    min-height: var(--ep-control-height-mobile);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

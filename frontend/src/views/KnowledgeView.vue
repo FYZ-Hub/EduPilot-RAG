@@ -318,8 +318,13 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ep-view">
-    <PageHeader title="知识库管理" description="管理用于检索与学业规划的可信资料">
-      <template #actions>
+    <div class="ep-view-head ep-knowledge__head">
+      <div class="ep-knowledge__head-copy">
+        <p class="ep-kicker">KNOWLEDGE BASE</p>
+        <h1 class="ep-view-head__title">知识库</h1>
+        <p class="ep-view-head__sub">管理用于检索与学业规划的可信资料。</p>
+      </div>
+      <div class="ep-view-head__actions">
         <ElButton
           :icon="UploadFilled"
           :disabled="!writeEnabled"
@@ -340,8 +345,8 @@ onBeforeUnmount(() => {
         >
           {{ datasetDescriptor.buttonLabel }}
         </ElButton>
-      </template>
-    </PageHeader>
+      </div>
+    </div>
 
     <ElAlert
       v-if="writeBlockedNotice"
@@ -361,7 +366,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="ep-card ep-demo">
+    <div class="ep-knowledge__grid">
+      <aside class="ep-knowledge__side" aria-label="演示资料与加载任务">
+        <div class="ep-card ep-demo">
       <div class="ep-demo__header">
         <h2 class="ep-demo__title">演示资料</h2>
         <ElTag v-if="datasetDescriptor" size="small" effect="light" disable-transitions :type="datasetDescriptor.tone">
@@ -444,8 +451,16 @@ onBeforeUnmount(() => {
         @reconnect="demo.reconnect()"
       />
     </div>
+      </aside>
 
-    <div class="ep-card">
+      <div class="ep-knowledge__main">
+        <div class="ep-card ep-list-card">
+      <div class="ep-section-head">
+        <h2 class="ep-section-title">文档列表</h2>
+        <span class="ep-section-meta">
+          {{ documents.loaded ? `共 ${documents.total} 份 · ${visibleItems.length} 份符合筛选` : '正在读取…' }}
+        </span>
+      </div>
       <div class="ep-toolbar">
         <ElInput
           v-model="searchInput"
@@ -562,6 +577,8 @@ onBeforeUnmount(() => {
           </ElTable>
         </div>
       </AsyncState>
+        </div>
+      </div>
     </div>
 
     <FileUploader
@@ -619,28 +636,56 @@ onBeforeUnmount(() => {
 .ep-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--ep-space-4);
+  gap: var(--ep-space-3);
 }
 
 .ep-stat {
-  padding: var(--ep-space-5);
+  padding: var(--ep-space-4);
   background-color: var(--ep-color-surface);
   border: 1px solid var(--ep-color-border-light);
   border-radius: var(--ep-radius-card);
 }
 
 .ep-stat__label {
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--ep-color-text-secondary);
 }
 
 .ep-stat__value {
-  margin-top: var(--ep-space-1);
-  font-size: 28px;
-  line-height: 36px;
+  margin-top: 2px;
+  font-size: 24px;
+  line-height: 32px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  color: var(--ep-color-text);
+}
+
+.ep-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ep-space-3);
+  margin-bottom: var(--ep-space-3);
+}
+
+.ep-section-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.ep-section-meta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ep-color-text-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ep-list-card {
+  min-width: 0;
 }
 
 .ep-demo__header {
@@ -729,7 +774,9 @@ onBeforeUnmount(() => {
 }
 
 .ep-table-scroll {
+  max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .ep-doc-name {
@@ -809,8 +856,29 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 767px) {
+  /* 手机端：四张统计卡保持 2×2，收紧内边距与纵向间隔 */
   .ep-stats {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ep-space-2);
+  }
+
+  .ep-stat {
+    padding: var(--ep-space-3);
+  }
+
+  .ep-stat__value {
+    font-size: 22px;
+    line-height: 30px;
+  }
+
+  .ep-list-card,
+  .ep-demo {
+    padding: var(--ep-space-4);
+  }
+
+  .ep-toolbar {
+    gap: var(--ep-space-2);
+    margin-bottom: var(--ep-space-3);
   }
 
   .ep-toolbar__search,
@@ -820,6 +888,130 @@ onBeforeUnmount(() => {
 
   .ep-detail > div {
     grid-template-columns: 1fr;
+  }
+}
+
+/* 晴蓝设计：页头、两栏布局与更紧凑的统计条 */
+.ep-knowledge__head {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--ep-space-4);
+}
+
+.ep-knowledge__head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ep-view-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ep-space-2);
+  flex-shrink: 0;
+}
+
+.ep-knowledge__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: var(--ep-space-4);
+  align-items: start;
+}
+
+.ep-knowledge__main {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-4);
+}
+
+.ep-knowledge__side {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-4);
+  min-width: 0;
+}
+
+.ep-stats {
+  gap: var(--ep-space-3);
+}
+
+.ep-stat {
+  padding: var(--ep-space-4);
+}
+
+.ep-stat__value {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+}
+
+.ep-demo {
+  padding: var(--ep-space-4);
+}
+
+.ep-demo__title {
+  font-size: var(--ep-font-size-section);
+  line-height: var(--ep-line-height-section);
+  font-weight: 600;
+}
+
+.ep-demo__counts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ep-space-2) var(--ep-space-3);
+}
+
+.ep-section-title {
+  font-size: var(--ep-font-size-section);
+  line-height: var(--ep-line-height-section);
+  font-weight: 600;
+}
+
+.ep-list-card {
+  padding: var(--ep-space-5);
+}
+
+@media (max-width: 1199px) {
+  .ep-knowledge__grid {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+}
+
+@media (max-width: 1023px) {
+  .ep-knowledge__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ep-knowledge__main {
+    grid-row: 1;
+  }
+
+  .ep-knowledge__side {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 767px) {
+  .ep-knowledge__head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ep-space-3);
+  }
+
+  .ep-view-head__actions {
+    flex-wrap: wrap;
+  }
+
+  .ep-list-card,
+  .ep-demo {
+    padding: var(--ep-space-4);
   }
 }
 </style>

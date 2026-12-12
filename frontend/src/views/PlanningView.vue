@@ -14,7 +14,6 @@ import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import type { PlanningEvidence } from '@/api/academic'
 import { readSelectionQuery, resolvePlanResultContext } from '@/domain/academic'
 import ErrorAlert from '@/components/common/ErrorAlert.vue'
-import PageHeader from '@/components/common/PageHeader.vue'
 import SourceDrawer from '@/components/common/SourceDrawer.vue'
 import AcademicImportDialog from '@/components/academic/AcademicImportDialog.vue'
 import AcademicSelectionPanel from '@/components/academic/AcademicSelectionPanel.vue'
@@ -217,8 +216,13 @@ function onMediaChange(event: MediaQueryListEvent): void {
 
 <template>
   <section class="ep-view ep-planning">
-    <PageHeader title="学业规划" description="由确定性规则计算学分缺口与缺失必修课">
-      <template #actions>
+    <div class="ep-view-head ep-planning__head">
+      <div class="ep-planning__head-copy">
+        <p class="ep-kicker">ACADEMIC PLANNING</p>
+        <h1 class="ep-view-head__title">学业规划</h1>
+        <p class="ep-view-head__sub">核对已修学分，明确距离毕业还差什么。</p>
+      </div>
+      <div class="ep-view-head__actions">
         <ElButton
           class="ep-planning__import-records"
           :disabled="!canImport"
@@ -233,8 +237,8 @@ function onMediaChange(event: MediaQueryListEvent): void {
         >
           导入培养规则
         </ElButton>
-      </template>
-    </PageHeader>
+      </div>
+    </div>
 
     <p class="ep-planning__badge">结果由确定性规则引擎计算；AI 仅负责解释</p>
 
@@ -275,38 +279,53 @@ function onMediaChange(event: MediaQueryListEvent): void {
       之前选择的数据已失效，请重新选择
     </p>
 
-    <AcademicSelectionPanel
-      :options="academic.options"
-      :loading="academic.optionsLoading"
-      :error="academic.optionsError"
-      :selected-record-set-id="academic.selectedRecordSetId"
-      :selected-rule-set-id="academic.selectedRuleSetId"
-      :disabled="!canImport"
-      @select-record="academic.selectRecordSet($event)"
-      @select-rule="academic.selectRuleSet($event)"
-      @retry="academic.loadOptions()"
-    />
+    <div class="ep-planning__workspace">
+      <div class="ep-planning__stack">
+    <div class="ep-card ep-planning__task">
+      <div class="ep-planning__task-head">
+        <div>
+          <h2 class="ep-planning__task-title">选择数据并计算</h2>
+          <p class="ep-planning__task-hint">
+            先选课程记录集，再选培养方案；两者都显式选中后才能计算，页面不会自动挑选或自动计算。
+          </p>
+        </div>
+        <span class="ep-planning__task-step">第 1 步</span>
+      </div>
 
-    <div class="ep-planning__actions">
-      <ElButton
-        class="ep-planning__calculate"
-        type="primary"
-        :loading="academic.calculating"
-        :disabled="!canCalculate"
-        @click="onCalculate"
-      >
-        开始计算
-      </ElButton>
-      <span v-if="bootstrapping" class="ep-planning__actions-hint">正在读取规划数据…</span>
-      <span v-else-if="planningCapability !== 'ready'" class="ep-planning__actions-hint">
-        规划能力不可用，暂时无法计算。
-      </span>
-      <span
-        v-else-if="academic.selectedRecordSetId === null || academic.selectedRuleSetId === null"
-        class="ep-planning__actions-hint"
-      >
-        请先选择课程记录集与培养方案规则。
-      </span>
+      <AcademicSelectionPanel
+        :options="academic.options"
+        :loading="academic.optionsLoading"
+        :error="academic.optionsError"
+        :selected-record-set-id="academic.selectedRecordSetId"
+        :selected-rule-set-id="academic.selectedRuleSetId"
+        :disabled="!canImport"
+        @select-record="academic.selectRecordSet($event)"
+        @select-rule="academic.selectRuleSet($event)"
+        @retry="academic.loadOptions()"
+      />
+
+      <div class="ep-planning__actions">
+        <ElButton
+          class="ep-planning__calculate"
+          type="primary"
+          :loading="academic.calculating"
+          :disabled="!canCalculate"
+          @click="onCalculate"
+        >
+          开始计算
+        </ElButton>
+        <span v-if="bootstrapping" class="ep-planning__actions-hint">正在读取规划数据…</span>
+        <span v-else-if="planningCapability !== 'ready'" class="ep-planning__actions-hint">
+          规划能力不可用，暂时无法计算。
+        </span>
+        <span
+          v-else-if="academic.selectedRecordSetId === null || academic.selectedRuleSetId === null"
+          class="ep-planning__actions-hint"
+        >
+          请先选择课程记录集与培养方案规则。
+        </span>
+        <span v-else class="ep-planning__actions-hint">已就绪，点击「开始计算」。</span>
+      </div>
     </div>
 
     <ErrorAlert
@@ -337,7 +356,28 @@ function onMediaChange(event: MediaQueryListEvent): void {
       }}
     </p>
 
+    <div
+      v-if="!result && !bootstrapping"
+      class="ep-card ep-planning__empty"
+      data-testid="planning-empty"
+    >
+      <h2 class="ep-planning__empty-title">还没有计算结果</h2>
+      <p class="ep-planning__empty-text">
+        学分、缺口与缺失课程全部由确定性规则引擎计算；未点击计算前，这里不会显示任何数字。
+      </p>
+      <ol class="ep-planning__empty-steps">
+        <li><span class="ep-planning__empty-index" aria-hidden="true">1</span>选择课程记录集</li>
+        <li><span class="ep-planning__empty-index" aria-hidden="true">2</span>选择培养方案规则</li>
+        <li><span class="ep-planning__empty-index" aria-hidden="true">3</span>点击「开始计算」，查看学分缺口与对应证据</li>
+      </ol>
+    </div>
+
     <template v-if="result">
+      <header class="ep-planning__result-head">
+        <h2 class="ep-planning__task-title">计算结果</h2>
+        <span class="ep-planning__task-step">第 2 步</span>
+      </header>
+
       <header class="ep-planning__result-context" aria-label="结果来源">
         <p class="ep-planning__result-record">
           课程记录：{{ resultContext.recordSet ? resultContext.recordSet.name : '数据来源已失效' }}
@@ -391,6 +431,39 @@ function onMediaChange(event: MediaQueryListEvent): void {
         查看计算证据
       </ElButton>
     </template>
+      </div>
+
+      <aside class="ep-planning__help" aria-label="计算前核对清单">
+        <h2 class="ep-planning__help-title">计算前，先核对</h2>
+        <p class="ep-planning__help-text">课程记录与培养方案共同决定计算结果。</p>
+        <ol class="ep-planning__help-list">
+          <li>
+            <span class="ep-planning__help-index" aria-hidden="true">01</span>
+            <div>
+              <p class="ep-planning__help-item">记录是否完整</p>
+              <p class="ep-planning__help-hint">确认已通过、在修与未通过课程均已记录。</p>
+            </div>
+          </li>
+          <li>
+            <span class="ep-planning__help-index" aria-hidden="true">02</span>
+            <div>
+              <p class="ep-planning__help-item">规则是否适用</p>
+              <p class="ep-planning__help-hint">确认专业、入学年份与方案版本。</p>
+            </div>
+          </li>
+          <li>
+            <span class="ep-planning__help-index" aria-hidden="true">03</span>
+            <div>
+              <p class="ep-planning__help-item">结果需要核对</p>
+              <p class="ep-planning__help-hint">查看原文证据，留意冲突与待确认提醒。</p>
+            </div>
+          </li>
+        </ol>
+        <p class="ep-planning__help-note">
+          学分由确定性规则引擎计算，来源证据可追溯。结果供学业核对参考。
+        </p>
+      </aside>
+    </div>
 
     <ElDrawer v-if="!isWide" v-model="evidenceOpen" title="计算证据" size="480px">
       <div class="ep-planning__drawer">
@@ -427,6 +500,200 @@ function onMediaChange(event: MediaQueryListEvent): void {
 <style scoped>
 .ep-planning {
   gap: var(--ep-space-4);
+}
+
+/* 主计算区 + 右侧核对帮助（桌面约 280px） */
+.ep-planning__workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: var(--ep-space-5);
+  align-items: start;
+}
+
+.ep-planning__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-4);
+  min-width: 0;
+}
+
+.ep-planning__help {
+  padding: var(--ep-space-4);
+  border: 1px solid var(--ep-color-border);
+  border-radius: var(--ep-radius-card);
+  background-color: var(--ep-color-surface);
+}
+
+.ep-planning__help-title {
+  margin: 0;
+  font-size: var(--ep-font-size-section);
+  line-height: var(--ep-line-height-section);
+  font-weight: 600;
+}
+
+.ep-planning__help-text {
+  margin: var(--ep-space-1) 0 var(--ep-space-3);
+  font-size: var(--ep-font-size-hint);
+  line-height: var(--ep-line-height-hint);
+  color: var(--ep-color-text-muted);
+}
+
+.ep-planning__help-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ep-planning__help-list li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: var(--ep-space-2);
+}
+
+.ep-planning__help-index {
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
+  font-weight: 600;
+  color: var(--ep-color-primary);
+}
+
+.ep-planning__help-item {
+  margin: 0;
+  font-size: var(--ep-font-size-body);
+  line-height: var(--ep-line-height-body);
+  font-weight: 600;
+}
+
+.ep-planning__help-hint {
+  margin: 2px 0 0;
+  font-size: var(--ep-font-size-hint);
+  line-height: var(--ep-line-height-hint);
+  color: var(--ep-color-text-muted);
+}
+
+.ep-planning__help-note {
+  margin: var(--ep-space-3) 0 0;
+  padding-top: var(--ep-space-3);
+  border-top: 1px solid var(--ep-color-border-light);
+  font-size: var(--ep-font-size-meta);
+  line-height: var(--ep-line-height-meta);
+  color: var(--ep-color-text-muted);
+}
+
+@media (max-width: 1023px) {
+  .ep-planning__workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ep-planning__empty-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 任务区：选择 + 计算合成一个明确步骤 */
+.ep-planning__task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-4);
+}
+
+.ep-planning__task-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ep-space-3);
+}
+
+.ep-planning__task-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.ep-planning__task-hint {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ep-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.ep-planning__task-step {
+  flex-shrink: 0;
+  padding: 2px var(--ep-space-2);
+  border-radius: 999px;
+  background-color: var(--ep-color-primary-soft);
+  color: var(--ep-color-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ep-planning__result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ep-space-3);
+}
+
+/* 计算前空态：只给步骤，不展示任何数字 */
+.ep-planning__empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ep-space-2);
+  border-style: dashed;
+}
+
+.ep-planning__empty-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.ep-planning__empty-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ep-color-text-muted);
+}
+
+.ep-planning__empty-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ep-space-2);
+  margin: var(--ep-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ep-planning__empty-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ep-space-2);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ep-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ep-planning__empty-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background-color: var(--ep-color-surface-subtle);
+  border: 1px solid var(--ep-color-border);
+  color: var(--ep-color-text-muted);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 /* 固定标签：强调结果来自确定性规则引擎（UI_SPEC 7.5） */
@@ -542,6 +809,40 @@ function onMediaChange(event: MediaQueryListEvent): void {
 
   .ep-planning__actions .el-button {
     width: 100%;
+  }
+}
+
+/* 晴蓝设计：页头与操作区 */
+.ep-planning__head {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--ep-space-4);
+}
+
+.ep-planning__head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ep-view-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ep-space-2);
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+  .ep-planning__head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ep-space-3);
+  }
+
+  .ep-view-head__actions {
+    flex-wrap: wrap;
   }
 }
 </style>

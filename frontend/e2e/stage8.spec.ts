@@ -25,7 +25,7 @@ const XLSX_FILE = '12-课表-计算机科学与技术-2026-2027-2.xlsx'
 
 test('场景1 空知识库 → 加载演示资料 → 刷新恢复 → 完成', async ({ page, issues }) => {
   await page.goto('/knowledge')
-  await expect(page.getByRole('heading', { name: '知识库管理' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '知识库', exact: true })).toBeVisible()
 
   // 初始为空库：统计卡必须来自真实接口
   await expect(page.locator('.ep-stat').filter({ hasText: '全部文档' }).locator('.ep-stat__value')).toHaveText('0')

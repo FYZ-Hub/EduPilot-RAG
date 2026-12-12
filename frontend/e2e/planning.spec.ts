@@ -94,6 +94,29 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(report.overflow, `页面横向溢出 ${report.overflow}px`).toBeLessThanOrEqual(1)
 }
 
+/**
+ * 输入区可操作性：不仅“可见”，还要完整落在当前视口内，
+ * 且发送按钮中心点的命中元素确实属于输入区（未被其它层遮挡）。
+ */
+async function expectComposerReachable(page: Page): Promise<void> {
+  const viewport = page.viewportSize()
+  expect(viewport).not.toBeNull()
+  const composer = await page.locator('.ep-chat__composer').boundingBox()
+  const send = await page.locator('.ep-chat__composer .el-button--primary').boundingBox()
+  expect(composer).not.toBeNull()
+  expect(send).not.toBeNull()
+  expect(composer!.y + composer!.height, '输入框下沿超出视口').toBeLessThanOrEqual(viewport!.height + 1)
+  expect(send!.y + send!.height, '发送按钮下沿超出视口').toBeLessThanOrEqual(viewport!.height + 1)
+  const hit = await page.evaluate(
+    ({ x, y }) => {
+      const el = document.elementFromPoint(x, y)
+      return el ? Boolean(el.closest('.ep-chat__composer')) : false
+    },
+    { x: send!.x + send!.width / 2, y: send!.y + send!.height / 2 },
+  )
+  expect(hit, '发送按钮被其它元素遮挡').toBe(true)
+}
+
 test('场景1 聊天页显式规划：四数字与 /api/academic/plan 一致、全部引用可打开、跳转保留同一组 ID', async ({
   page,
   issues,
@@ -184,6 +207,7 @@ test('场景1 聊天页显式规划：四数字与 /api/academic/plan 一致、�
   }
 
   // 前往完整学业规划：链接携带本次计算的两个 ID，落地页恢复同一组选择
+  await expectComposerReachable(page)
   const link = page.getByTestId('chat-plan-answer-link').getByRole('link')
   await expect(link).toHaveAttribute('href', new RegExp(`record_set_id=${recordSetId}`))
   await expect(link).toHaveAttribute('href', new RegExp(`rule_set_id=${ruleSetId}`))

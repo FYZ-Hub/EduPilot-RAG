@@ -66,9 +66,12 @@ function loadedStores(stores: Stores, capabilities?: HealthResponse['capabilitie
   })
 }
 
+function sourceOf(relative: string): string {
+  return readFileSync(resolve(process.cwd(), relative), 'utf8')
+}
+
 function styleBlock(): string {
-  const source = readFileSync(resolve(process.cwd(), 'src/views/HomeView.vue'), 'utf8')
-  return /<style scoped>([\s\S]*?)<\/style>/.exec(source)?.[1] ?? ''
+  return /<style scoped>([\s\S]*?)<\/style>/.exec(sourceOf('src/views/HomeView.vue'))?.[1] ?? ''
 }
 
 describe('HomeView', () => {
@@ -79,29 +82,39 @@ describe('HomeView', () => {
   it('introduces the product and links the three core capabilities', async () => {
     const { wrapper } = await mountHome((stores) => loadedStores(stores))
 
-    expect(wrapper.find('.ep-home__title').text()).toBe('用可信资料，回答学业问题')
+    expect(wrapper.find('.ep-view-head__title').text()).toBe('把资料读懂，把学业理清。')
 
-    const cards = wrapper.findAll('.ep-home__card')
-    expect(cards).toHaveLength(3)
-    expect(cards.map((card) => card.find('.ep-home__card-title').text())).toEqual([
+    const tasks = wrapper.findAll('.ep-home__task')
+    expect(tasks).toHaveLength(3)
+    expect(tasks.map((card) => card.find('.ep-home__task-title').text())).toEqual([
       '知识库管理',
       'RAG 问答',
       '学业规划',
     ])
-    expect(cards.map((card) => card.find('.ep-home__card-cta').attributes('href'))).toEqual([
+    expect(tasks.map((card) => card.find('.ep-home__task-link').attributes('href'))).toEqual([
       '/knowledge',
       '/chat',
       '/planning',
     ])
+
+    // 两个入口：主按钮进知识库，次按钮直接提问
+    const actions = wrapper.findAll('.ep-home__actions a')
+    expect(actions.map((link) => link.text())).toEqual(['进入知识库', '开始问答'])
+    expect(actions.map((link) => link.attributes('href'))).toEqual(['/knowledge', '/chat'])
   })
 
   it('shows the real library numbers taken from the documents store', async () => {
     const { wrapper } = await mountHome((stores) => loadedStores(stores))
 
-    const statValues = wrapper.findAll('.ep-home__stat-value')
-    expect(statValues[0]?.text()).toBe('15 / 15')
-    expect(wrapper.findAll('.ep-home__stat')[0]?.text()).toContain('共 15 份资料，其中 15 份可检索')
-    expect(statValues[1]?.text()).toBe('后端已连接')
+    const stats = wrapper.findAll('.ep-home__stat')
+    expect(stats).toHaveLength(4)
+    expect(stats[0]?.text()).toContain('已就绪')
+    expect(stats[0]?.text()).toContain('15')
+    expect(stats[3]?.text()).toContain('15 / 15')
+    expect(wrapper.find('.ep-home__overview-note').text()).toContain(
+      '共 15 份资料，其中 15 份可检索',
+    )
+    expect(wrapper.find('.ep-home__overview-connection').text()).toBe('后端已连接')
   })
 
   it('never fabricates a count when the document list is unreachable', async () => {
@@ -113,11 +126,15 @@ describe('HomeView', () => {
       stores.health.$patch({ connection: 'error' })
     })
 
-    const libraryStat = wrapper.findAll('.ep-home__stat')[0]
-    expect(libraryStat?.text()).toContain('可检索文档')
-    expect(libraryStat?.text()).toContain('知识库概况暂不可用')
-    expect(libraryStat?.text()).not.toMatch(/\d+\s*\/\s*\d+/)
-    expect(wrapper.find('.ep-home__stat-value').text()).toBe('—')
+    const note = wrapper.find('.ep-home__overview-note')
+    expect(note.text()).toContain('知识库概况暂不可用')
+    expect(note.text()).not.toMatch(/\d+\s*\/\s*\d+/)
+    expect(wrapper.findAll('.ep-home__stat dd').map((value) => value.text())).toEqual([
+      '—',
+      '—',
+      '—',
+      '—',
+    ])
   })
 
   it('reports each capability status without inventing a failure', async () => {
@@ -125,8 +142,8 @@ describe('HomeView', () => {
       loadedStores(stores, { documents: 'ready', chat: 'unavailable', planning: 'ready' }),
     )
 
-    const pills = wrapper.findAll('.ep-home__pill')
-    expect(pills.map((pill) => pill.text())).toEqual(['可用', '不可用', '可用'])
+    const states = wrapper.findAll('.ep-home__task-state')
+    expect(states.map((state) => state.text())).toEqual(['可用', '不可用', '可用'])
     expect(wrapper.text()).not.toContain('故障')
   })
 
@@ -139,33 +156,26 @@ describe('HomeView', () => {
     const { wrapper } = await mountHome((stores) => loadedStores(stores))
 
     expect(fetchSpy).not.toHaveBeenCalled()
-    expect(wrapper.findAll('.ep-home__card')).toHaveLength(3)
+    expect(wrapper.findAll('.ep-home__task')).toHaveLength(3)
   })
 
-  it('keeps the ambient motion cheap and disables it for reduced-motion users', async () => {
+  it('keeps the page free of ambient motion and hard-coded colours', async () => {
     const css = styleBlock()
 
-    // 只动 transform / opacity，避免持续高负载动画
-    expect(css).toContain('@keyframes ep-home-drift')
-    expect(css).toContain('@keyframes ep-home-glow')
-    expect(css).toMatch(/transform:\s*translate3d/)
-
-    const motionBlock = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
-    expect(motionBlock).not.toBe('')
-    expect(motionBlock).toContain('.ep-home__network')
-    expect(motionBlock).toContain('.ep-home__glow')
-    expect(motionBlock).toContain('.ep-home__reveal')
-    expect(motionBlock).toContain('animation: none')
+    // 晴蓝设计：去掉背景光斑、连线与入场动画
+    expect(css).not.toContain('@keyframes')
+    expect(css).not.toContain('ep-home__glow')
+    expect(css).not.toContain('ep-home__network')
+    expect(css).not.toContain('ep-home__reveal')
 
     // 组件内不散落十六进制颜色（UI_SPEC 3.1）
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
   })
 
-  it('declares 40px tap targets on desktop and 44px on mobile', async () => {
-    const css = styleBlock()
-    const mobile = /@media \(max-width: 767px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+  it('declares 38px controls on desktop and 44px tap targets on mobile', async () => {
+    const tokens = sourceOf('src/styles/tokens.css')
 
-    expect(css).toContain('min-height: 40px')
-    expect(mobile).toContain('min-height: 44px')
+    expect(tokens).toContain('--ep-control-height: 38px')
+    expect(tokens).toContain('--ep-control-height-mobile: 44px')
   })
 })
