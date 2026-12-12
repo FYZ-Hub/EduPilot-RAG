@@ -82,7 +82,7 @@ from app.vector.store import ChromaVectorStore
 
 logger = logging.getLogger("app.chat")
 
-# 规划/计算类问题的通用意图标记：阶段 7 尚未实现，必须拒绝而不是让模型心算
+# 普通 RAG 请求中的个人规划问题必须引导用户显式选择课程记录与培养方案，不让模型直接计算个人学分
 _PLANNING_MARKERS = (
     "还差",
     "差多少",

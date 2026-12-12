@@ -138,16 +138,30 @@ def upload_selection(tmp_path, client) -> tuple[str, str]:
 
 
 def test_personal_credit_question_still_refused_without_the_button(client) -> None:
+    expected = (
+        "该问题需要依据个人课程记录进行确定性计算。"
+        "请在聊天页点击「选择课程记录与培养方案」，完成选择后点击「计算学分缺口」；"
+        "也可前往「学业规划」页面操作。"
+    )
     response = client.post(
         CHAT_URL,
         json={"messages": [{"role": "user", "content": "我还差多少学分才能毕业？"}]},
     )
     assert response.status_code == 200, response.text
     events = parse_sse(response.content)
-    assert events[-1][0] == "done"
-    assert events[-1][1]["outcome"] == "refused"
-    assert events[-1][1]["reason_code"] == "planning_unavailable"
-    assert all(name != "citation" for name, _ in events)
+    names = [name for name, _ in events]
+
+    assert names.count("done") == 1
+    assert "error" not in names
+    done = events[-1][1]
+    assert done["outcome"] == "refused"
+    assert done["reason_code"] == "planning_unavailable"
+    assert done["citation_count"] == 0
+    assert all(name != "citation" for name in names)
+
+    answer = "".join(str(payload["text"]) for name, payload in events if name == "token")
+    assert answer == expected
+    assert "尚未接入" not in answer
 
 
 def test_unconfigured_llm_still_returns_plain_json_for_rag(tmp_path) -> None:
