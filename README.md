@@ -17,6 +17,43 @@
 - 学校：西安明德理工学院
 - 成员：付毅中、刘程甜、陈卓
 
+## 评审快速入口
+
+| 要体验的功能 | 操作 | 可以核对的结果 |
+|---|---|---|
+| 有引用的知识问答 | 按下方步骤启动 CPU 演示，在知识库加载模拟资料，再到 RAG 问答询问「查询数据结构课程的学分要求」 | 回答卡片内可展开引用。打开原文可核对课程大纲中的 4.0 学分。Fake Provider 的文本是演示输出，真实生成案例见第 13 节。 |
+| 确定性学分核对 | 在学业规划选择课程记录和培养方案，再点「开始计算」。选项为空时，从 [模拟资料目录](demo/corpus/) 导入匿名学生 A 的课程记录和 2025 版培养方案 | 查看要求、已修、在修和剩余四项学分，以及类别缺口、缺失必修课和按文件分组的证据。 |
+| 带证据的报告 | 成功计算后，在「核对报告」区点「下载 HTML」或「打印 / 保存 PDF」 | 报告含快照来源与完整计算依据。PDF 由浏览器打印对话框另存，HTML 可离线查看。 |
+
+## 技术架构与代码入口
+
+```mermaid
+flowchart LR
+    UI["Vue 3 前端"] --> API["FastAPI · HTTP / SSE"]
+    API --> Docs["导入、解析、切片"]
+    Docs --> SQL["SQLite / FTS5"]
+    Docs --> Vec["Chroma 向量索引"]
+    API --> Q["知识问答"]
+    SQL --> Q
+    Vec --> Q
+    Q --> Rank["混合召回 → RRF 融合 → 重排"]
+    Rank --> Answer["受证据约束的生成与引用校验"]
+    API --> Plan["显式选择记录和规则 → 学分引擎"]
+    Plan --> Report["规则证据 → 核对报告快照"]
+```
+
+| 代码目录 | 职责 |
+|---|---|
+| [`frontend/src/`](frontend/src/) | Vue 页面、状态管理、SSE 渲染、引用定位和浏览器打印 |
+| [`backend/app/api/`](backend/app/api/) 与 [`backend/app/documents/`](backend/app/documents/) | API 接口、文档管理与处理状态 |
+| [`backend/app/search/`](backend/app/search/) 与 [`backend/app/llm/`](backend/app/llm/) | 关键词、向量召回与排序，以及模型接口与提示词 |
+| [`backend/app/chat/`](backend/app/chat/) 与 [`backend/app/academic/`](backend/app/academic/) | 证据与引用契约、确定性模板、学分运算 |
+| [`backend/tests/`](backend/tests/) 与 [`frontend/e2e/`](frontend/e2e/) | 后端回归与浏览器场景 |
+
+问答使用向量与 FTS5 召回，经 RRF 融合和重排选择证据。服务端校验生成内容与引用编号；
+重排不可用时可按融合顺序降级，存在分数阈值而无法取得重排分数时安全拒答。学分核对
+以用户选择的档案和规则为输入，模型中断时仍可完成规则计算。
+
 ## 1. 前置条件
 
 - Docker Desktop（含 Compose v2，`docker compose version` 可用）
@@ -30,7 +67,7 @@ Fake Provider 用来在不调用外部模型、不下载模型权重的前提下
 1. 复制配置样例：
 
    ```powershell
-   Copy-Item .env.example .env
+   if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
    ```
 
 2. 在 `.env` 中把三个 Provider 都改为 fake（`.env.example` 已默认 `APP_ENV=development`；生产环境禁止 fake）：
@@ -55,7 +92,8 @@ Fake Provider 用来在不调用外部模型、不下载模型权重的前提下
    **显式点击「加载演示资料」按钮**。演示导入不会被自动触发；禁用状态下按钮文案会变为
    「演示资料不可用」并给出原因。
 
-5. 等待任务完成后，到 **RAG 问答**页面（`/chat`）提问；规划页在 `/planning`。
+5. 等待任务完成后，到 **RAG 问答**页面（`/chat`）提问，或在 **学业规划**（`/planning`）按上方体验路径核对课程与学分。
+   知识库会单列「学业资料已就绪」的规划资料，不将其计入待处理的上传任务或可检索文档。
 
 ## 3. 三种运行模式
 
@@ -90,10 +128,11 @@ LLM_API_KEY=
 LLM_MODEL=
 ```
 
-- 这些键已由 `docker-compose.yml` 以 `${VAR:-default}` 透传，可从 `.env` 进入容器。
-- **缺少 Key / Base URL 时服务仍可正常启动**；只有在真正调用该能力时才会返回安全的
-  503 错误（`EMBEDDING_PROVIDER_UNAVAILABLE`、`RERANK_PROVIDER_UNAVAILABLE`、
-  `LLM_PROVIDER_UNAVAILABLE`）。响应与日志只含稳定错误码，不回显密钥。
+- 按供应商填写接口前缀、模型和对应的 Key。三个客户端会分别追加
+  `/embeddings`、`/rerank`、`/chat/completions`，Base URL 请勿重复包含这些路径。
+- 这些键由 `docker-compose.yml` 从本地 `.env` 读取。公开 [`.env.example`](.env.example) 的密钥字段留空。
+- 缺少 Key / Base URL 时服务仍可启动，受影响的能力会按契约报错或降级。
+  使用真实 API 的正式评测会单独检查 Provider 资格；问答日志可按 `request_id` 定位调用错误。
 - 配置了但未成功调用过时，健康检查不会谎报 ready（见第 8 节）。
 
 ## 5. 本地模型的真实边界
@@ -172,6 +211,7 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile gpu exe
 | 问答提示「暂无可检索资料」 | 先到知识库加载演示资料或上传文档 |
 | 使用 fake Provider 启动失败 | `APP_ENV=production` 时禁止 fake（`EMBEDDING_PROVIDER_FORBIDDEN`），改回 `development` |
 | 本地 Provider 报 Provider 不可用 | 见第 5 节：默认镜像缺本地依赖与权重 |
+| API 重排未生效 | 按 `request_id` 查找后端的 `rerank_outcome`，区分 `applied`、`degraded`、`skipped`。DNS 问题优先核对容器内解析。 |
 
 ## 11. 停止
 
@@ -189,14 +229,15 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile gpu exe
 
 | 范围 | 依赖清单 | 用途 |
 |---|---|---|
-| 后端运行时 | `backend/requirements.txt` | FastAPI、SQLAlchemy、Chroma、文档解析与 API 客户端 |
-| 后端测试 | `backend/requirements-dev.txt` | 在运行时依赖基础上固定 pytest |
-| 可选本地模型 | `backend/requirements-embedding-local.txt` | 本地 Embedding / Reranker；默认镜像不安装 |
-| 前端 | `frontend/package.json`、`frontend/pnpm-lock.yaml` | Vue 3、Vite、TypeScript、Element Plus 与 Vitest |
-| 演示语料生成器 | `scripts/generator/requirements.txt` | 固定 PDF、DOCX、XLSX 生成与校验依赖 |
+| 后端运行时 | [`requirements.txt`](backend/requirements.txt) | FastAPI、SQLAlchemy、Chroma、文档解析与 API 客户端 |
+| 后端测试 | [`requirements-dev.txt`](backend/requirements-dev.txt) | 在运行时依赖基础上固定 pytest |
+| 可选本地模型 | [`requirements-embedding-local.txt`](backend/requirements-embedding-local.txt) | 本地 Embedding / Reranker；默认镜像不安装 |
+| 前端 | [`package.json`](frontend/package.json)、[`pnpm-lock.yaml`](frontend/pnpm-lock.yaml) | Vue 3、Vite、TypeScript、Element Plus 与 Vitest |
+| 演示语料生成器 | [`requirements.txt`](scripts/generator/requirements.txt) | 固定 PDF、DOCX、XLSX 生成与校验依赖 |
 
-环境变量模板为根目录 `.env.example`。其中包含端口、持久化路径、三个 Provider、检索、切片、
-上传限制和演示数据开关；真实 API Key 只允许写入未被 Git 跟踪的 `.env`。
+环境变量模板为根目录 [`.env.example`](.env.example)。默认 Compose 端口固定为前端 5173、后端 8000。
+若自定义宿主机映射，同步修改 `CORS_ORIGINS`、`VITE_API_BASE_URL` 和启动脚本的探测地址。
+数据路径以容器内路径填写，与 Compose 挂载保持一致。真实 API Key 只写入未被 Git 跟踪的本地配置。
 
 提交 `25c971d` 对应的离线验收记录：
 
@@ -218,7 +259,12 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile gpu exe
   四 Provider 全部 `VERIFIED`、0 失败、无 rerank 降级；`exit_code=0`、`stage9b_passed=true`；
   运行实例版本 `grounded-answer-v8`，Judge 契约 `qa-citation-judge/2`。
   `0.90` 是本项目内部阶段 9B 门槛，**不是国赛官方数值门槛**。
-  证据归档见 `docs/evaluation/20261210-211946/`（含 SHA-256 清单）。
+  证据归档见 [正式 9B 报告](docs/evaluation/20261210-211946/qa-eval.md)（同目录含 SHA-256 清单）。
+
+- **后续真实单题验收（2026-12-13，run `20261213-2222`）**：真实 LLM 回答数据结构为 4.0 学分，
+  课程大纲引用支持该数值，SSE 正常结束；真实 Rerank 因 DNS `EAI_NODATA` 降级，
+  因此严格混合链路验收未通过。同日 DNS 对照未复现失败，历史根因仍未确定。此次验证使用
+  fake Embedding，是独立于 9B 的浏览器验收。详见 [项目记录](PROJECT_STATUS.md)。
 - **已知失败边界（并非全部用例通过）**：41 例 citation 中仍有 3 例未通过——`gt-cross-001`（来源未命中）、
   `gt-cross-005`（定位未命中）、`gt-conflict-003`（期望冲突、实际 answered）。
   因此不得把 `0.9268` 写成“通用准确率 92.68%”或“全部用例通过”；它只对应 citation 组的引用支持判定。
@@ -244,7 +290,7 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile gpu exe
 ```powershell
 git clone https://github.com/FYZ-Hub/EduPilot-RAG.git
 Set-Location EduPilot-RAG
-Copy-Item .env.example .env
+# 按第 2 节配置并启动 CPU 演示
 ```
 
 仓库保留完整、细粒度 Git 演进历史。比赛用 AI 对话快照、演示视频和技术 PDF 作为独立提交材料，

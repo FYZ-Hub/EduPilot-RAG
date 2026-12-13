@@ -4,7 +4,14 @@
 - 当前运行模式：**默认 CPU**（不申请 GPU / CUDA；`gpu` Profile 保持关闭）
 - 当前阶段：**阶段 10 已完成（`completed`，本轮验收并收口）；阶段 9 已完成（`completed`：9A `completed`；9B `completed`/passed——2026-12-10 正式 run `20261210-211946` 全门禁通过）；阶段 8 已完成**（9C 未定义，是否新增由用户决定）
 - 下一工作项：阶段 9B 已于 2026-12-10 通过（`citation_support_rate=38/41=0.9268`，四 Provider 全 VERIFIED，`exit_code=0`，`stage9b_passed=true`）。历史失败记录（`20261006-152530`、`20261209-225327`、`20261209-2359`、`20261210-122512`、`20261210-211029`）全部保留；`20261210-211029` 的 deferred 仅由单次 rerank connect 造成，**不构成 v8 的质量结论**，9B 通过以本 run 为准。**不得自动定义或执行 9C**。
-- 最近更新：2026-12-10（下方历史阶段结论保留其原验收日期）
+- 最近更新：2026-12-13（聊天阅读区高度修复；此前 2026-12-10 阶段结论保留其原验收日期）
+
+## 2026-12-13 聊天阅读区高度修复
+
+- 问题：聊天页用 `100vh - 顶栏 - 2×内容边距` 再叠加页脚，1417×836 下 `.ep-chat__layout` 仅 600px、`.ep-chat__main` 485px（`flex: 0 1 auto`）、消息区仅 120px，输入区 201px，页面总高 883px > 视口。
+- 修复：仅聊天路由启用 AppLayout flex 高度链（顶栏/页脚计入预算），`ChatView` 主列 1040px、工具区单行（检索范围紧凑摘要 + 可折叠规划入口）、输入区约 156px；规划面板收起保留选择、不重复加载、带 `aria-expanded`/`aria-controls`。
+- 实测（隔离 E2E `chat-layout-20261213-1120`，真实 Chromium + fake Provider + 独立数据）：1440×900 消息区 423px、1417×836 359px、1280×720 243px，页面总高分别等于 900/836/720，无横向溢出；发送按钮 `elementFromPoint` 命中；1024×768 回答/输入可见；390×844 滚到底部时输入区不被底部导航遮挡。
+- 测试：前端全量 **542 passed / 43 files**（`campus-rag-frontend-e2e:chat-layout-20261213` 镜像，当前源码）；`vue-tsc --noEmit` 与生产构建通过；完整 E2E run `chat-layout-20261213-1145`：stage8 **8/8**、planning **3/3**、新增 `chat-layout` **2/2**。
 
 ## 国赛优化候选状态（2026-12-09）
 
@@ -800,7 +807,7 @@ filters 的 `null` / 整数 / 字符串原样提交。筛选选项全部来自�
 
 - 复现：打开 `/planning?record_set_id=rs-1&record_set_id=rs-2&tab=x`；页面提示「之前选择的数据已失效」，
   但重复的 `record_set_id` 仍留在 URL。
-- 根因：[PlanningView.vue](file:///f:/毕业实训/EduPilot%20RAG1/frontend/src/views/PlanningView.vue#L135-L141)
+- 根因：[PlanningView.vue](frontend/src/views/PlanningView.vue)
   原先的 `stringOf()` 把数组、空串、`null` 与「字段缺失」统一归一化成 `undefined`，
   `sameSelectionQuery()` 因此误判「当前 URL 已是规范形式」并跳过 `router.replace`。
 - 修复：新增 `isCanonicalQueryValue()`（`undefined` 或**非空字符串**才算规范）与
@@ -810,7 +817,7 @@ filters 的 `null` / 整数 / 字符串原样提交。筛选选项全部来自�
 ### BUG-8C2-02｜页面挂载后忽略浏览器前进/后退产生的 query 变化
 
 - 根因：页面只在 `onMounted` 的 `bootstrap()` 中恢复一次选择，没有监听路由 query。
-- 修复：新增 route watcher（[PlanningView.vue L153-L163](file:///f:/毕业实训/EduPilot%20RAG1/frontend/src/views/PlanningView.vue#L153-L163)），
+- 修复：新增 route watcher（[PlanningView.vue](frontend/src/views/PlanningView.vue)），
   仅在 `record_set_id` / `rule_set_id` 变化时触发：
   先由 `queryMatchesSelection()`（复用 domain 的 `readSelectionQuery`，不复制选择算法）
   判断 URL 是否已与当前选择一致；一致则**直接返回**（无关 query 变化、本页回写都不再恢复，也不重复请求 options）；
@@ -819,7 +826,7 @@ filters 的 `null` / 整数 / 字符串原样提交。筛选选项全部来自�
 
 ### BUG-8C2-03｜窄屏证据抽屉首次打开只高亮、不滚动
 
-- 根因：[PlanningEvidencePanel.vue](file:///f:/毕业实训/EduPilot%20RAG1/frontend/src/components/academic/PlanningEvidencePanel.vue#L29-L42)
+- 根因：[PlanningEvidencePanel.vue](frontend/src/components/academic/PlanningEvidencePanel.vue)
   的 `watch(() => props.focusedChunkId, …)` 不是 `immediate`，且用 `document.getElementById`
   查找卡片（组件未挂到 body 时找不到）。
 - 修复：改为组件内 `listRef` + `querySelectorAll('[data-chunk-id]')` 定位，
@@ -828,11 +835,11 @@ filters 的 `null` / 整数 / 字符串原样提交。筛选选项全部来自�
 ### BUG-8C2-04｜证据操作目标尺寸不符合 UI_SPEC 9
 
 - 修复（显式声明尺寸，不依赖文字行高）：
-  - [MissingCourseList.vue L117-L130 / L180-L182](file:///f:/毕业实训/EduPilot%20RAG1/frontend/src/components/academic/MissingCourseList.vue)
+  - [MissingCourseList.vue](frontend/src/components/academic/MissingCourseList.vue)
     `.ep-evidence-chip`：`min-height: 40px`（改为 `inline-flex` 居中）+ 767px 媒体查询 `min-height: 44px`；
-  - [ConflictWarningPanel.vue L178-L202](file:///f:/毕业实训/EduPilot%20RAG1/frontend/src/components/academic/ConflictWarningPanel.vue)
+  - [ConflictWarningPanel.vue](frontend/src/components/academic/ConflictWarningPanel.vue)
     同上；
-  - [SourceEvidenceCard.vue L150-L168 / L249-L264](file:///f:/毕业实训/EduPilot%20RAG1/frontend/src/components/common/SourceEvidenceCard.vue)
+  - [SourceEvidenceCard.vue](frontend/src/components/common/SourceEvidenceCard.vue)
     `.ep-evidence-card__select` 与 `.ep-evidence-card__open` 均 `min-height: 40px`，
     新增 `__open:focus-visible` 焦点环，767px 媒体查询内二者 `min-height: 44px`。
   - 保留证据色与键盘操作；`min-height` 不影响宽度，未引入整页横向溢出。
@@ -841,7 +848,7 @@ filters 的 `null` / 整数 / 字符串原样提交。筛选选项全部来自�
 
 ### BUG-8C2-05｜FilePickField disabled 时仍接受拖放
 
-- 根因：[FilePickField.vue](file:///f:/毕业实训/EduPilot%20RAG1/frontend/src/components/common/FilePickField.vue#L38-L63)
+- 根因：[FilePickField.vue](frontend/src/components/common/FilePickField.vue)
   的 `pick()` / `onSelect()` / `onDrop()` 都没有检查 `disabled`。
 - 修复：三处入口在 `disabled` 时直接返回（drop 不 emit、input change 不 emit、不打开文件对话框）；
   启用后行为不变，未影响普通上传（`FileUploader`）与 academic 导入（`AcademicImportDialog`）。
@@ -2157,3 +2164,34 @@ Store（`frontend/src/stores/chat.ts`）新增：`errorMessage` 字段、`canRet
 - 验证（2026-12-12，均针对当前未提交源码）：前端 `pnpm test` 43 文件 / 541 通过；`pnpm build` 通过；`git diff --check` 0（仅 CRLF 提示）；后端 `pytest tests/test_documents_api.py` 23 passed（含新增 1 项）；隔离 E2E RunId `report-closeout-20261212-2346`：stage8 8/8、planning 3/3、planning-report 3/3，共 14/14，fake Provider、空 env、独立数据目录。产物：`.tmp/e2e-plan/report-closeout-20261212-2346/test-results/report/`（HTML 20,817 B、390 HTML 21,767 B、Chromium PDF 5 页 372,580 B、桌面/390/规划截图）；PDF 第 1/5 页与 390 截图人工检查中文与分页正常。
 - 未验证：浏览器原生打印对话框交互、用户实际另存路径、Safari/Firefox 打印差异、真机软键盘；Chromium `page.pdf` 仅作为排版证据，不等同原生打印验收。未操作 GitHub、未提交、未暂存；未改数据库/索引/规划计算/检索/模型/评测。
 - 2026-12-12 收尾：修正 `reportPrint.ts` 顶部 Promise 契约注释（字体等待超时 reject，主动取消才 resolve `cancelled`，与实现及测试一致）；`documents.spec` 的 academic_ready 转就绪测试改为两次独立响应，断言 `processing 1→0`、`academic_ready 0→1`、处理列表清空、继续推进假计时器不再轮询；定向测试 `documents.spec.ts` + `reportPrint.spec.ts` 共 17 passed。仅重启预览前端后 `15173` 已加载当前模块（`reportPrint` 含 `activeJob`/`cancelActivePrint`，`PlanningView` 含 `focusRequest`，`SourceEvidenceCard` 含 `useId`），未改预览数据。原生打印对话框仍无法由当前工具操作，另存 PDF 需人工验收。用户已确认本机浏览器原生打印 / 另存 PDF 人工验收成功。
+
+## 2026-12-13 LLM 故障分类与诊断计数修复
+
+- 修复 `backend/app/llm/api.py`：复用 `app.core.http_errors.classify_http_error` / `prefixed_labels`，为 LLM 增加 `api_llm_auth_error`、`api_llm_rate_limited`、`api_llm_server_error`、`api_llm_http_error`、`api_llm_connect_error`、`api_llm_protocol_error`、`api_llm_transport_error`、`api_llm_unavailable` 分类；对外错误码仍为 `LLM_PROVIDER_UNAVAILABLE`，超时仍 `MODEL_TIMEOUT`，缺配置仍 `api_llm_not_configured`，`MODEL_RESPONSE_INVALID` 行为不变；异常链保留，不改变请求、隐私清洗、上限、ready 语义或调用次数，不重试/不降级/不关闭 TLS 校验。
+- `backend/app/chat/service.py` 增加一次安全日志：只记录 `request_id`、白名单错误码与白名单 `llm_reason`（未知归 `other`），不输出异常文本/traceback/URL/Key/headers/正文；SSE 的 code/message/retryable/request_id 与 grounding reason 白名单未变。
+- `backend/tests/test_llm_error_classification.py` 新增真实 Provider + `httpx.MockTransport` 覆盖 401/403、404、429、5xx、ConnectError、RemoteProtocolError、传输错误、超时、缺配置零请求、非法响应、无重试、日志脱敏与 unknown reason；修复测试中模块级 `httpx.AsyncClient` monkeypatch 递归问题。
+- 诊断脚本 `llm_once_diagnose.py` 拆分 `provider_call_attempted` / `http_request_attempted`：缺配置时 HTTP 为 false，成功时两者 true，无法观测时为 null；兼容新 `api_llm_*` reason；保持 dry-run 默认、显式执行、独占空结果目录、不覆盖、不重试。对应测试 7 passed。
+- 历史 `out/config-check.json` 因 PowerShell `2>&1` 混入 stderr 而非合法 JSON；保留原文件，提取唯一布尔对象生成 `out/config-check.normalized.json`（21 键、标准 JSON），并新增 notes 说明是格式整理而非重新执行配置检查。
+- 验证：后端定向 `tests/test_llm_error_classification.py tests/test_llm_provider.py tests/test_chat_resilience.py` → 127 passed；扩展至 chat 契约/流程/健康、rerank provider 等 → 300 passed；诊断测试 7 passed；均在 `--network none`、源码只读、临时数据目录的一次性容器中完成。
+- 未验证：真实接口失败根因仍待验证（本轮无任何真实 LLM/Rerank/Embedding 请求，未加载真实凭据，未操作现有服务、数据库或索引）。不得据此宣称真实 AI 已恢复或混合链路验收通过。
+- 未提交、未推送、未暂存；前端 7 个聊天布局改动与 `frontend/e2e/chat-layout.spec.ts` 保持不变。
+
+## 2026-12-13 连接分类与真实重排路径补测
+
+- `backend/app/core/http_errors.py`：`classify_connect_failure` 支持 `BaseExceptionGroup` 子异常递归分类；沿用深度 8、节点上限 32 与 `id()` 环检测，只按异常类型与数字 errno 判断。所有可确定子异常一致时返回该类别；出现两个不同类别或只有未知证据时返回 `unknown`，不从异常文本猜测。
+- `backend/app/chat/service.py`：重排降级日志白名单增加 `api_rerank_not_configured`；既有错误码、SSE 终止帧、重排降级与日志脱敏规则未变。
+- `backend/tests/test_connect_diagnostics.py`：新增 `BaseExceptionGroup` 一致/冲突/文本不猜测用例；删除整体替换 `RerankingRetriever` 的测试替身，改为保留真实 `RerankingRetriever.search`，只替换 Hybrid 候选与 Rerank Provider / `ApiReranker._get_client`。覆盖缺配置零 HTTP、连接降级后 LLM 连接失败同一 `request_id`、无重试、SSE 原终止帧与敏感字段不泄漏。
+- 验证：`--network none`、源码只读、临时数据目录的一次性容器中运行 `tests/test_connect_diagnostics.py tests/test_llm_error_classification.py tests/test_rerank_provider.py tests/test_llm_provider.py tests/test_chat_resilience.py` → **209 passed，退出码 0**；`git diff --check` 退出码 0（仅 CRLF 提示）。本轮真实 LLM / Rerank / Embedding 请求均为 0，未加载真实凭据、未操作现有服务、数据库或索引。
+- 未解决：连接失败的真实根因仍未知；本轮只补测试与分类覆盖，不得据此宣称真实链路已修复。
+
+## 2026-12-13 混合链路验收与 Rerank DNS 复核
+
+- 20261213-2222：真实 LLM 正确回答数据结构课程为 4.0 学分，引用支持该结论，SSE 正常结束。真实 Rerank 因 DNS 解析返回 `EAI_NODATA`（errno=-5）而降级，严格混合链路验收未通过。产物：`.tmp/real-rag-hybrid/20261213-2222/`。
+- 20261213-2235：同一配置下 bridge 和预览网络均解析成功。本轮未复现，历史故障根因仍未确定。产物：`.tmp/rerank-dns-diagnosis/20261213-2235/`。
+- 若以后再次出现同类故障，先保留同一 request_id 的安全日志，再在失败容器中用现有探针检查解析，最后回滚。
+
+## 2026-12-13 代码仓库评审交付核对
+
+- README 保留团队、安装和运行说明，在首页增加评审体验路径、架构图、代码入口与依赖链接。环境变量模板标明无密钥演示方式、固定端口和容器内持久化路径。历史本机链接改用仓库相对路径。
+- 本次交付前在无网络容器中复验当前源码：前端 43 文件 / 542 项通过，类型检查与生产构建通过；后端选取连接诊断、LLM/Rerank Provider、聊天契约与韧性、健康、重排流程、评测诊断、文档接口和规划共 11 个测试文件，383 项通过。仅使用公开环境模板完成 CPU/GPU Compose 静默配置校验。README 的 20 个相对链接已检查。
+- 本轮验证未重新执行浏览器 E2E 或正式 9B；未调用真实 Provider。报告导出、聊天布局与单题混合链路使用各自注明的历史验收记录。
