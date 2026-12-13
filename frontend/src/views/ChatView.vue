@@ -232,6 +232,17 @@ function openPlanning(): void {
   }
 }
 
+/**
+ * 收起只隐藏面板：已选集合保留在 store，展开时不重复加载、不自动计算、不清空档案。
+ */
+function togglePlanning(): void {
+  if (planningOpen.value) {
+    planningOpen.value = false
+    return
+  }
+  openPlanning()
+}
+
 async function onCalculate(): Promise<void> {
   const recordSetId = academic.selectedRecordSetId
   const ruleSetId = academic.selectedRuleSetId
@@ -355,49 +366,62 @@ onBeforeUnmount(() => {
 
     <div class="ep-chat__layout">
       <div class="ep-chat__main">
-        <RetrievalScopePanel
-          ref="scopePanel"
-          :options="chat.options"
-          :loading="chat.optionsLoading"
-          :error="chat.optionsError"
-          :filters="chat.filters"
-          :active-filters="chat.activeFilters"
-          @update="onFilterUpdate"
-          @remove="chat.updateFilter($event, null)"
-          @clear="chat.clearFilters()"
-          @retry="chat.loadOptions()"
-        />
+        <div class="ep-chat__tools">
+          <RetrievalScopePanel
+            ref="scopePanel"
+            :options="chat.options"
+            :loading="chat.optionsLoading"
+            :error="chat.optionsError"
+            :filters="chat.filters"
+            :active-filters="chat.activeFilters"
+            @update="onFilterUpdate"
+            @remove="chat.updateFilter($event, null)"
+            @clear="chat.clearFilters()"
+            @retry="chat.loadOptions()"
+          />
 
-        <section class="ep-chat__planning" data-testid="chat-planning">
-          <div class="ep-chat__planning-head">
-            <div class="ep-chat__planning-copy">
-              <p class="ep-chat__planning-title">确定性学业规划</p>
+          <section class="ep-chat__planning" data-testid="chat-planning">
+            <div class="ep-chat__planning-head">
+              <div class="ep-chat__planning-copy">
+                <p class="ep-chat__planning-title">确定性学业规划</p>
+                <p
+                  v-if="planningCapability === 'ready' && !planningOpen"
+                  class="ep-chat__planning-hint"
+                >
+                  规则引擎计算，按需展开
+                </p>
+              </div>
+              <ElButton
+                v-if="planningCapability === 'ready'"
+                class="ep-chat__planning-toggle"
+                data-testid="chat-planning-toggle"
+                size="small"
+                :aria-expanded="planningOpen ? 'true' : 'false'"
+                :aria-controls="planningOpen ? 'chat-planning-body' : undefined"
+                @click="togglePlanning"
+              >
+                {{ planningOpen ? '收起' : '选择课程记录与培养方案' }}
+              </ElButton>
+            </div>
+
+            <p
+              v-if="planningCapability !== 'ready'"
+              class="ep-chat__planning-unavailable"
+              data-testid="chat-planning-unavailable"
+            >
+              学业规划能力不可用（capabilities.planning =
+              {{ planningCapability ?? 'unknown' }}），暂时无法计算学分缺口。
+            </p>
+
+            <div
+              v-if="planningCapability === 'ready' && planningOpen"
+              id="chat-planning-body"
+              class="ep-chat__planning-body"
+            >
               <p class="ep-chat__planning-hint">
                 学分缺口由后端规则引擎按你显式选择的课程记录与培养方案计算，数字不经过大模型；答案会带上来源证据。
               </p>
-            </div>
-            <ElButton
-              v-if="planningCapability === 'ready' && !planningOpen"
-              class="ep-chat__planning-toggle"
-              data-testid="chat-planning-toggle"
-              size="small"
-              @click="openPlanning"
-            >
-              选择课程记录与培养方案
-            </ElButton>
-          </div>
-
-          <p
-            v-if="planningCapability !== 'ready'"
-            class="ep-chat__planning-unavailable"
-            data-testid="chat-planning-unavailable"
-          >
-            学业规划能力不可用（capabilities.planning =
-            {{ planningCapability ?? 'unknown' }}），暂时无法计算学分缺口。
-          </p>
-
-          <div v-else-if="planningOpen" class="ep-chat__planning-body">
-            <AcademicSelectionPanel
+              <AcademicSelectionPanel
               :options="academic.options"
               :loading="academic.optionsLoading"
               :error="academic.optionsError"
@@ -427,8 +451,9 @@ onBeforeUnmount(() => {
             <p v-if="!canCalculate && !chat.streaming" class="ep-chat__planning-hint">
               请分别选择课程记录集与培养方案，再点击「计算学分缺口」；未选择时不会自动挑选。
             </p>
-          </div>
-        </section>
+            </div>
+          </section>
+        </div>
 
         <div
           ref="scrollElement"
@@ -512,9 +537,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--ep-space-3);
-  /* 1440×900 首屏内保持输入区可见：在视口高度内自行滚动消息区 */
-  height: calc(100vh - var(--ep-topbar-height) - 2 * var(--ep-content-padding));
-  min-height: 520px;
+  /* 桌面端高度由 AppLayout 的聊天专用 flex 链分配（见 .ep-main--chat）；
+     页面自身不再重复扣减 topbar / 内边距，避免与页脚预算互相矛盾。 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .ep-chat__retrievable {
@@ -554,9 +580,11 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--ep-space-3);
   width: 100%;
-  max-width: 880px;
+  max-width: 1040px;
   min-width: 0;
   min-height: 0;
+  /* 作为 layout 的剩余空间承接者：head / 工具 / 输入区定高，消息区吃掉剩余高度 */
+  flex: 1 1 auto;
   /* 状态提示、规划面板变高时只压缩消息区，不把输入区顶出桌面首屏 */
   overflow: hidden;
 }
@@ -566,7 +594,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--ep-space-4);
   flex: 1 1 0;
-  /* 保留最小高度：任何状态下消息与错误提示都必须可见，极端错误态允许整页略超一屏 */
+  /* 保留最小高度：错误提示与回答不能被压成一条缝；面板展开时优先让整页可滚 */
   min-height: 120px;
   padding-right: var(--ep-space-1);
   overflow-y: auto;
@@ -618,16 +646,32 @@ onBeforeUnmount(() => {
   color: var(--ep-color-primary);
 }
 
+.ep-chat__tools {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--ep-space-3);
+  align-items: stretch;
+}
+
+.ep-chat__tools > :first-child {
+  flex: 0 1 280px;
+  min-width: 220px;
+}
+
 .ep-chat__composer {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
 }
 
 .ep-chat__planning {
   display: flex;
+  flex: 1 1 340px;
   flex-direction: column;
-  gap: var(--ep-space-3);
-  padding: var(--ep-space-4);
+  gap: var(--ep-space-2);
+  min-width: 0;
+  padding: var(--ep-space-3) var(--ep-space-4);
   border: 1px solid var(--ep-color-border);
   border-radius: var(--ep-radius-card);
   background: #fff;
@@ -635,9 +679,10 @@ onBeforeUnmount(() => {
 
 .ep-chat__planning-head {
   display: flex;
-  gap: var(--ep-space-4);
-  align-items: flex-start;
+  gap: var(--ep-space-3);
+  align-items: center;
   justify-content: space-between;
+  min-height: 32px;
 }
 
 .ep-chat__planning-copy {
@@ -649,6 +694,7 @@ onBeforeUnmount(() => {
 
 .ep-chat__planning-title {
   margin: 0;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -656,7 +702,7 @@ onBeforeUnmount(() => {
 .ep-chat__planning-unavailable {
   margin: 0;
   color: var(--ep-color-text-muted);
-  font-size: 13px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
@@ -734,13 +780,14 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 晴蓝设计：页头与两栏会话布局 */
+/* 晴蓝设计：页头与单栏会话布局 */
 .ep-chat__head {
+  flex: 0 0 auto;
   flex-direction: row;
   align-items: flex-end;
   justify-content: space-between;
   gap: var(--ep-space-4);
-  margin-bottom: var(--ep-space-4);
+  margin-bottom: 0;
 }
 
 .ep-chat__head-copy {
@@ -759,24 +806,13 @@ onBeforeUnmount(() => {
 
 @media (min-width: 1200px) {
   .ep-chat__main {
-    max-width: 880px;
+    max-width: 1040px;
   }
 }
 
 @media (max-width: 1199px) {
-  /* 平板 / 窄桌面：不锁视口高度，消息区自然滚动 */
-  .ep-chat {
-    height: auto;
-  }
-
   .ep-chat__main {
     max-width: none;
-  }
-}
-
-@media (min-width: 768px) and (max-width: 1199px) {
-  .ep-chat__scroll {
-    max-height: 52vh;
   }
 }
 
@@ -785,6 +821,19 @@ onBeforeUnmount(() => {
     flex-direction: column;
     align-items: stretch;
     gap: var(--ep-space-2);
+  }
+
+  .ep-chat__tools {
+    flex-direction: column;
+  }
+
+  .ep-chat__tools > :first-child {
+    flex: none;
+    min-width: 0;
+  }
+
+  .ep-chat__planning {
+    flex: none;
   }
 }
 </style>

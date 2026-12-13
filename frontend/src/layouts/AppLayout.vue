@@ -15,6 +15,8 @@ const documents = useDocumentsStore()
 const demo = useDemoStore()
 
 const pageTitle = computed(() => (route.meta.title as string | undefined) ?? 'EduPilot')
+/** 聊天页需要把顶栏与页脚计入固定高度预算；其余页面保持自然文档流。 */
+const isChatRoute = computed(() => route.name === 'chat')
 
 /**
  * 只挂载一份导航：桌面用侧栏，手机用底栏。
@@ -144,7 +146,7 @@ onMounted(() => {
       </div>
     </aside>
 
-    <div class="ep-main">
+    <div class="ep-main" :class="{ 'ep-main--chat': isChatRoute }">
       <header class="ep-topbar">
         <nav class="ep-breadcrumb" aria-label="当前位置">
           <span class="ep-breadcrumb__root">工作空间</span>
@@ -555,6 +557,44 @@ onMounted(() => {
 
 .ep-content__inner {
   width: 100%;
+}
+
+/**
+ * 聊天路由专用高度预算：顶栏 + 页脚都计入，内容区只负责分配剩余高度。
+ * 其他路由不匹配 .ep-main--chat，保持自然文档流。
+ */
+@media (min-width: 768px) {
+  .ep-main--chat {
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .ep-main--chat .ep-content {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    padding-top: var(--ep-space-5);
+    padding-bottom: 0;
+    overflow-y: auto;
+  }
+
+  .ep-main--chat .ep-content__alert {
+    flex: 0 0 auto;
+  }
+
+  .ep-main--chat .ep-content__inner {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .ep-main--chat .ep-footer {
+    flex: 0 0 auto;
+    margin-top: var(--ep-space-3);
+    padding: var(--ep-space-2) 0;
+  }
 }
 
 .ep-footer {

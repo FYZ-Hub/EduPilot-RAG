@@ -52,7 +52,12 @@ const categoryCount = () => props.options?.doc_categories.length ?? 0
 
 <template>
   <details ref="details" class="ep-scope">
-    <summary class="ep-scope__summary">检索范围</summary>
+    <summary class="ep-scope__summary">
+      <span>检索范围</span>
+      <span v-if="activeFilters.length > 0" class="ep-scope__summary-count">
+        {{ activeFilters.length }} 项已生效
+      </span>
+    </summary>
 
     <div class="ep-scope__body">
       <ErrorAlert v-if="error" :error="error" title="检索范围加载失败">
@@ -147,17 +152,33 @@ const categoryCount = () => props.options?.doc_categories.length ?? 0
 
 <style scoped>
 .ep-scope {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   border: 1px solid var(--ep-color-border);
   border-radius: var(--ep-radius-card);
   background: #fff;
 }
 
 .ep-scope__summary {
-  padding: var(--ep-space-3) var(--ep-space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ep-space-2);
+  min-height: 48px;
+  padding: var(--ep-space-2) var(--ep-space-4);
   color: var(--ep-color-text-secondary);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  list-style-position: inside;
+}
+
+.ep-scope__summary-count {
+  color: var(--ep-color-primary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .ep-scope__body {
@@ -165,7 +186,7 @@ const categoryCount = () => props.options?.doc_categories.length ?? 0
   flex-wrap: wrap;
   gap: var(--ep-space-3);
   align-items: flex-end;
-  padding: 0 var(--ep-space-4) var(--ep-space-4);
+  padding: 0 var(--ep-space-4) var(--ep-space-3);
 }
 
 .ep-scope__field {

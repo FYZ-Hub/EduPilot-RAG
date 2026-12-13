@@ -1137,15 +1137,48 @@ describe('ChatView deterministic planning entry', () => {
     const wrapper = await mountReady()
 
     expect(mocks.fetchAcademicOptions).not.toHaveBeenCalled()
+    // 面板默认收起：DOM 不渲染计算按钮，也不留悬空的 aria-controls
     expect(wrapper.find('[data-testid="chat-planning-calculate"]').exists()).toBe(false)
+    const toggle = wrapper.get('[data-testid="chat-planning-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.attributes('aria-controls')).toBeUndefined()
 
-    await wrapper.get('[data-testid="chat-planning-toggle"]').trigger('click')
+    await toggle.trigger('click')
     await flushPromises()
 
     expect(mocks.fetchAcademicOptions).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid="chat-planning-toggle"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="chat-planning-toggle"]').attributes('aria-controls')).toBe(
+      'chat-planning-body',
+    )
     const calculate = wrapper.get('[data-testid="chat-planning-calculate"]')
+    expect(calculate.isVisible()).toBe(true)
     // 选项已加载但用户还没选择：绝不自动挑选
     expect(calculate.attributes('disabled')).toBeDefined()
+    expect(mocks.streamChat).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('collapses the planning panel without clearing the selection or reloading options', async () => {
+    const wrapper = await mountReady()
+    const toggle = wrapper.get('[data-testid="chat-planning-toggle"]')
+
+    await toggle.trigger('click')
+    await flushPromises()
+    await wrapper.get('#ep-record-set').setValue('rs-1')
+    await wrapper.get('#ep-rule-set').setValue('rule-1')
+    await flushPromises()
+
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('#chat-planning-body').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    await flushPromises()
+    expect((wrapper.get('#ep-record-set').element as HTMLSelectElement).value).toBe('rs-1')
+    expect((wrapper.get('#ep-rule-set').element as HTMLSelectElement).value).toBe('rule-1')
+    expect(mocks.fetchAcademicOptions).toHaveBeenCalledTimes(1)
     expect(mocks.streamChat).not.toHaveBeenCalled()
     wrapper.unmount()
   })

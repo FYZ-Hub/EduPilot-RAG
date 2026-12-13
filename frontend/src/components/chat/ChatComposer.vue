@@ -63,7 +63,7 @@ function onAction(): void {
     <textarea
       id="ep-chat-input"
       class="ep-composer__input"
-      rows="3"
+      rows="2"
       :value="modelValue"
       :maxlength="maxChars"
       :disabled="disabled"
@@ -91,23 +91,25 @@ function onAction(): void {
 .ep-composer {
   display: flex;
   flex-direction: column;
-  gap: var(--ep-space-2);
-  padding: var(--ep-space-4);
+  gap: 6px;
+  padding: var(--ep-space-3);
   border: 1px solid var(--ep-color-border);
   border-radius: var(--ep-radius-card);
   background: #fff;
 }
 
 .ep-composer__label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 18px;
   color: var(--ep-color-text-secondary);
 }
 
 .ep-composer__input {
   width: 100%;
-  min-height: 72px;
-  padding: var(--ep-space-3);
+  min-height: 68px;
+  max-height: 160px;
+  padding: var(--ep-space-2) var(--ep-space-3);
   border: 1px solid var(--ep-color-border);
   border-radius: 8px;
   color: var(--ep-color-text);
