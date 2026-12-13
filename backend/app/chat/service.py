@@ -51,11 +51,13 @@ from app.core.errors import (
     DOCUMENT_EMBEDDING_FAILED,
     EMBEDDING_DIMENSION_MISMATCH,
     EMBEDDING_PROVIDER_UNAVAILABLE,
+    LLM_PROVIDER_UNAVAILABLE,
     MODEL_RESPONSE_INVALID,
     MODEL_STREAM_INTERRUPTED,
     MODEL_TIMEOUT,
     ApiError,
 )
+from app.core.http_errors import classify_connect_failure, prefixed_labels
 from app.db import session_scope
 from app.embedding.base import EmbeddingProvider
 from app.llm.base import LLMProvider
@@ -71,7 +73,7 @@ from app.llm.prompts import (
 )
 from app.rerank.base import RerankProvider
 from app.runtime.coordinator import LocalModelCoordinator
-from app.search.reranking import RerankingRetriever
+from app.search.reranking import DEGRADED_RERANKER_UNAVAILABLE, RerankingRetriever
 from app.search.types import (
     RerankDiagnostics,
     RetrievalFilters,
@@ -81,6 +83,107 @@ from app.search.types import (
 from app.vector.store import ChromaVectorStore
 
 logger = logging.getLogger("app.chat")
+
+# 只允许记录固定枚举：任何异常文本、URL、请求头或正文都不得进入日志。
+_LLM_FAILURE_LOG_REASONS = frozenset(
+    {
+        "api_llm_auth_error",
+        "api_llm_rate_limited",
+        "api_llm_server_error",
+        "api_llm_http_error",
+        "api_llm_connect_error",
+        "api_llm_protocol_error",
+        "api_llm_transport_error",
+        "api_llm_unavailable",
+        "api_llm_not_configured",
+    }
+)
+
+# 重排降级原因白名单：Rerank Provider 的稳定 api_rerank_* 标签，加上兜底值。
+_RERANK_DEGRADED_LOG_REASONS = frozenset(
+    {
+        *prefixed_labels("api_rerank").values(),
+        DEGRADED_RERANKER_UNAVAILABLE,
+        "api_rerank_not_configured",
+    }
+)
+
+
+def _log_llm_failure(request_id: str, error: ApiError) -> None:
+    """记录一次可关联的 LLM 失败；字段全部来自白名单，未知原因记为 other。
+
+    连接失败只从异常链读取固定 ``connect_cause`` 枚举和数字 ``errno``；
+    其余失败记为 ``connect_cause=none``，绝不读取异常消息、URL 或正文。
+    """
+    raw_reason = error.details.get("reason")
+    reason = (
+        raw_reason
+        if isinstance(raw_reason, str) and raw_reason in _LLM_FAILURE_LOG_REASONS
+        else "other"
+    )
+    if reason == "api_llm_connect_error":
+        connect_cause, errno = classify_connect_failure(error)
+    else:
+        connect_cause, errno = "none", None
+    logger.warning(
+        "llm_call_failed request_id=%s code=%s reason=%s connect_cause=%s errno=%s",
+        request_id,
+        LLM_PROVIDER_UNAVAILABLE,
+        reason,
+        connect_cause,
+        "none" if errno is None else errno,
+    )
+
+
+def _rerank_status(diagnostics: RerankDiagnostics) -> str:
+    """把同一次检索的诊断映射为固定状态：degraded / applied / skipped。
+
+    只有 ``degraded_reason`` 非空才是降级；空候选或显式不取结果的
+    ``rerank_applied=False`` 属于 ``skipped``，不得误记为降级。
+    """
+    if diagnostics.degraded_reason is not None:
+        return "degraded"
+    if diagnostics.rerank_applied:
+        return "applied"
+    return "skipped"
+
+
+def _log_rerank_outcome(
+    request_id: str,
+    diagnostics: RerankDiagnostics,
+    error: BaseException | None = None,
+) -> None:
+    """记录一次问答路径中的重排结果，不增加 Provider 调用。
+
+    只输出 request_id、候选数量、固定状态、白名单降级原因和连接诊断；
+    不输出候选正文、URL、Key、异常消息或响应内容。
+    """
+    status = _rerank_status(diagnostics)
+    raw_reason = diagnostics.degraded_reason
+    if status == "degraded":
+        degraded_reason = (
+            raw_reason
+            if isinstance(raw_reason, str) and raw_reason in _RERANK_DEGRADED_LOG_REASONS
+            else "other"
+        )
+    else:
+        degraded_reason = "none"
+
+    if status == "degraded" and degraded_reason == "api_rerank_connect_error":
+        connect_cause, errno = classify_connect_failure(error) if error else ("unknown", None)
+    else:
+        connect_cause, errno = "none", None
+
+    logger.info(
+        "rerank_outcome request_id=%s candidates=%s status=%s degraded_reason=%s "
+        "connect_cause=%s errno=%s",
+        request_id,
+        diagnostics.rerank_input_candidates,
+        status,
+        degraded_reason,
+        connect_cause,
+        "none" if errno is None else errno,
+    )
 
 # 普通 RAG 请求中的个人规划问题必须引导用户显式选择课程记录与培养方案，不让模型直接计算个人学分
 _PLANNING_MARKERS = (
@@ -553,6 +656,11 @@ class ChatStreamRunner:
         except TimeoutError as error:
             self._pending = None
             raise ApiError(MODEL_TIMEOUT) from error
+        except ApiError as error:
+            self._pending = None
+            if error.code == LLM_PROVIDER_UNAVAILABLE:
+                _log_llm_failure(self.turn.request_id, error)
+            raise
         return raw
 
     def _retrieve(self, query: str) -> list[RerankedResult]:
@@ -564,6 +672,7 @@ class ChatStreamRunner:
         """
         settings = self.runtime.settings
         stages: dict[str, list[dict[str, object]]] = {}
+        degraded: dict[str, object] = {}
         with session_scope(self.runtime.session_factory) as session:
             retriever = RerankingRetriever(
                 session,
@@ -578,6 +687,12 @@ class ChatStreamRunner:
                 self.turn.filters,
                 top_k=settings.rerank_top_k,
                 stage_sink=stages,
+                degraded_sink=degraded,
+            )
+            _log_rerank_outcome(
+                self.turn.request_id,
+                diagnostics,
+                degraded.get("error"),
             )
         self.retrieval_stages = stages
         # 同一次 search 的重排诊断旁路：不额外调用 Provider，不影响 results 与排序

@@ -28,11 +28,15 @@ from app.core.errors import (
     MODEL_TIMEOUT,
     ApiError,
 )
+from app.core.http_errors import classify_http_error, prefixed_labels
 from app.core.privacy import scrub
 from app.llm.base import LLMProvider, descriptor_for
 
 # 单次响应体的硬上限，避免无界缓冲
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+# 与 Rerank / Embedding 共用同一 HTTP 分类口径，标签保持稳定前缀
+_LLM_REASONS = prefixed_labels("api_llm")
 
 
 class OpenAiCompatibleLLMProvider(LLMProvider):
@@ -106,8 +110,9 @@ class OpenAiCompatibleLLMProvider(LLMProvider):
         except httpx.TimeoutException as error:
             raise ApiError(MODEL_TIMEOUT) from error
         except Exception as error:  # noqa: BLE001 - 网络/状态码异常统一收敛为安全错误
+            reason = _LLM_REASONS[classify_http_error(error)]
             raise ApiError(
-                LLM_PROVIDER_UNAVAILABLE, details={"reason": "api_llm_unavailable"}
+                LLM_PROVIDER_UNAVAILABLE, details={"reason": reason}
             ) from error
 
         try:

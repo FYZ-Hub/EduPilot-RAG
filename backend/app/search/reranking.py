@@ -209,11 +209,15 @@ class RerankingRetriever:
         top_k: int | None = None,
         *,
         stage_sink: dict[str, list[dict[str, object]]] | None = None,
+        degraded_sink: dict[str, object] | None = None,
     ) -> tuple[list[RerankedResult], RerankDiagnostics]:
         """执行一次检索；``stage_sink`` 只用于**进程内评测**旁路记录分阶段顺序。
 
         记录的是同一次 ``search`` 已经产出的顺序，**不额外调用** Embedding / Reranker，
         也不改变排序、输出条数或返回值；``stage_sink=None`` 时完全不记录。
+        ``degraded_sink`` 仅用于 Chat 路径的**内部安全诊断**：降级时写入
+        ``{"error": ApiError}``，供调用方从异常链读取固定连接分类；不写入
+        ``RerankDiagnostics``，也不改变公开的搜索响应字段。
         """
         limit = resolve_rerank_limit(top_k, self.settings.rerank_top_k)
 
@@ -257,6 +261,8 @@ class RerankingRetriever:
         except ApiError as error:
             if error.code != RERANK_PROVIDER_UNAVAILABLE:
                 raise
+            if degraded_sink is not None:
+                degraded_sink["error"] = error
             reason = _degraded_reason(error)
             degraded = [
                 RerankedResult(
